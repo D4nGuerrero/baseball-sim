@@ -16,76 +16,37 @@
   <meta name="apple-mobile-web-app-title" content="Baseball Sim" />
   <link rel="preload" as="image" href="/icons/splash-ball.png" />
   <style>
-    /* Launch splash: continues Android's PWA splash (same navy as the icon and
-       manifest background_color), then plays an X-style shrink and zoom-through. */
     html, body { background-color: #101729; }
     #launch-splash {
-      --ball: 88px;          /* ball size on Android's splash: 128dp icon x ~69% */
-      --ball-img: 88.6px;    /* image includes a 3px transparent margin */
       position: fixed;
       inset: 0;
       z-index: 2147483647;
       overflow: hidden;
       background: #101729;
-      pointer-events: all;
       touch-action: none;
     }
-    #launch-splash .launch-splash__hole,
-    #launch-splash .launch-splash__ball {
+    .launch-ball {
+      --size: min(188px, 68vmin);
       position: absolute;
+      width: var(--size);
+      height: var(--size);
       left: 50%;
-      top: 50%;
-      will-change: transform, opacity;
-    }
-    /* Transparent disc whose huge navy shadow paints everything outside it.
-       Scaling it grows the hole, so the app shows through the ball's shape. */
-    #launch-splash .launch-splash__hole {
-      width: var(--ball);
-      height: var(--ball);
-      margin: calc(var(--ball) / -2) 0 0 calc(var(--ball) / -2);
+      top: calc(50% - var(--status-offset, 0px));
+      margin: calc(var(--size) / -2);
       border-radius: 50%;
-      box-shadow: 0 0 0 200vmax #101729;
-      transform: scale(0.001);
+      /* Keep the surrounding navy on the same moving layer as the ball. */
+      box-shadow: 0 0 0 100vmax #101729;
+      transform-origin: 37% 43.25%;
+      will-change: transform;
     }
-    #launch-splash .launch-splash__ball {
-      width: var(--ball-img);
-      height: var(--ball-img);
-      margin: calc(var(--ball-img) / -2) 0 0 calc(var(--ball-img) / -2);
-      transform-origin: 50% 50%;
-    }
+    .launch-ball img { display: block; width: 100%; height: 100%; }
     #launch-splash.is-leaving { background: transparent; pointer-events: none; }
-    #launch-splash.is-leaving .launch-splash__ball {
-      animation:
-        splash-shrink 250ms cubic-bezier(0.45, 0, 0.55, 1) both,
-        splash-zoom 420ms cubic-bezier(0.6, 0, 0.9, 0.4) 250ms both,
-        splash-ball-fade 260ms ease-in 330ms both;
-    }
-    #launch-splash.is-leaving .launch-splash__hole {
-      animation: splash-hole 420ms cubic-bezier(0.6, 0, 0.9, 0.4) 250ms both;
-    }
-    @keyframes splash-shrink {
-      from { transform: scale(1); }
-      to { transform: scale(0.85); }
-    }
-    @keyframes splash-zoom {
-      from { transform: scale(0.85); }
-      to { transform: scale(32); }
-    }
-    @keyframes splash-ball-fade {
-      from { opacity: 1; }
-      to { opacity: 0; }
-    }
-    @keyframes splash-hole {
-      from { transform: scale(0.83); }
-      to { transform: scale(34); }
-    }
-    #launch-splash.is-leaving.is-reduced { animation: splash-fade 200ms ease-out both; }
-    #launch-splash.is-reduced .launch-splash__hole,
-    #launch-splash.is-reduced.is-leaving .launch-splash__hole { display: none; }
-    #launch-splash.is-reduced.is-leaving .launch-splash__ball { animation: none; }
-    @keyframes splash-fade {
-      from { opacity: 1; }
-      to { opacity: 0; }
+    /* Left eye in the 384px artwork: center (142,166), radius 16.5. */
+    .is-leaving .launch-ball img {
+      --eye: radial-gradient(circle at 37% 43.25%, transparent calc(var(--size) * .042),
+                             black calc(var(--size) * .044));
+      -webkit-mask-image: var(--eye);
+      mask-image: var(--eye);
     }
   </style>
   <title>Baseball Sim</title>
@@ -94,8 +55,9 @@
 <body class="theme-dark">
   <div id="root"></div>
   <div id="launch-splash" aria-hidden="true">
-    <div class="launch-splash__hole"></div>
-    <img class="launch-splash__ball" src="/icons/splash-ball.png" alt="" width="384" height="384" decoding="sync" />
+    <div class="launch-ball">
+      <img src="/icons/splash-ball.png" alt="" width="384" height="384" decoding="sync" />
+    </div>
   </div>
   <script>
     // Plays the launch animation once the app has rendered (the lazy game
@@ -106,25 +68,54 @@
       var root = document.getElementById('root');
       var start = performance.now();
       var MIN_MS = 300, MAX_MS = 4000;
-      var reduced = false;
-      try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
-      if (reduced) splash.classList.add('is-reduced');
+      var ball = splash.querySelector('.launch-ball');
+      // Android centers the system icon on the screen, above the center
+      // of the content area when the status bar occupies the top inset.
+      if (matchMedia('(display-mode: standalone)').matches && /Android/.test(navigator.userAgent)) {
+        var inset = Math.max(0, Math.min(48, screen.height - innerHeight));
+        splash.style.setProperty('--status-offset', inset / 2 + 'px');
+      }
       var done = false;
-      function remove() { if (splash.parentNode) splash.parentNode.removeChild(splash); }
+      function remove() {
+        window.removeEventListener('resize', remove);
+        splash.remove();
+      }
       function leave() {
         if (done) return;
         done = true;
         observer.disconnect();
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches ||
+            !ball.animate || !CSS.supports('mask-image', 'radial-gradient(black, transparent)')) {
+          remove();
+          return;
+        }
+        var rect = ball.getBoundingClientRect();
+        var width = splash.clientWidth, height = splash.clientHeight;
+        var dx = width / 2 - (rect.left + rect.width * .37);
+        var dy = height / 2 - (rect.top + rect.height * .4325);
+        // Leave clearance for the soft edge of the eye at the farthest corner.
+        var end = Math.hypot(width, height) / (rect.width * .08);
+        var frames = [];
+        // Interpolate in log scale so the first part of the zoom stays legible.
+        // Both phases have zero velocity at the reversal.
+        for (var i = 0; i <= 90; i++) {
+          var t = i / 90;
+          var pull = Math.min(1, t / .3);
+          var zoom = Math.max(0, (t - .3) / .7);
+          var pan = Math.min(1, zoom * 2);
+          pan *= pan * (3 - 2 * pan);
+          var scale = 1 - .16 * pull * pull * (3 - 2 * pull);
+          // Keep the pullback centered before steering into the eye.
+          var x = dx * pan + rect.width * .13 * (1 - scale) * (1 - pan);
+          var y = dy * pan + rect.height * .0675 * (1 - scale) * (1 - pan);
+          scale *= Math.pow(end / .84, zoom * zoom * (2 - zoom));
+          frames.push({ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' });
+        }
         splash.classList.add('is-leaving');
-        var finished = false;
-        function finish() { if (!finished) { finished = true; remove(); } }
-        splash.addEventListener('animationend', function (e) {
-          // Remove only when the last animation ends: the hole zoom, or the
-          // fade when reduced motion is on. The shrink ending earlier must not
-          // remove the splash.
-          if (e.animationName === (reduced ? 'splash-fade' : 'splash-hole')) finish();
-        });
-        setTimeout(finish, reduced ? 400 : 1100);
+        var animation = ball.animate(frames, { duration: 850, fill: 'forwards' });
+        animation.onfinish = animation.oncancel = remove;
+        window.addEventListener('resize', remove, { once: true });
+        setTimeout(remove, 1200);
       }
       // The game chunk mounting is not enough: it then builds the field on the
       // main thread, which would freeze the animation. Wait until the field is
