@@ -1,4 +1,4 @@
-import { copyFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -17,6 +17,9 @@ function githubPagesFallback() {
     },
     closeBundle() {
       copyFileSync(resolve(outDir, 'index.html'), resolve(outDir, '404.html'))
+      // Serve the /simulator alias as a real file so it returns 200 instead of the 404 fallback.
+      mkdirSync(resolve(outDir, 'simulator'), { recursive: true })
+      copyFileSync(resolve(outDir, 'index.html'), resolve(outDir, 'simulator', 'index.html'))
     },
   }
 }
