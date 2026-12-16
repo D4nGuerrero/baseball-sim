@@ -34,7 +34,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
-      includeAssets: ['favicon.svg', 'icons/*.png'],
+      includeAssets: ['favicon.ico', 'favicon.svg', 'favicon-32.png', 'icons/*.png'],
       manifest: {
         id: base,
         name: 'Baseball Sim',
