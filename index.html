@@ -25,6 +25,7 @@
       background: #101729;
       touch-action: none;
     }
+    #launch-splash.is-leaving { background: transparent; }
     .launch-ball {
       --size: min(188px, 68vmin);
       position: absolute;
@@ -33,21 +34,33 @@
       left: 50%;
       top: calc(50% - var(--status-offset, 0px));
       margin: calc(var(--size) / -2);
-      border-radius: 50%;
-      /* Keep the surrounding navy on the same moving layer as the ball. */
-      box-shadow: 0 0 0 100vmax #101729;
       transform-origin: 37% 43.25%;
       will-change: transform;
     }
-    .launch-ball img { display: block; width: 100%; height: 100%; }
-    #launch-splash.is-leaving { background: transparent; pointer-events: none; }
-    /* Left eye in the 384px artwork: center (142,166), radius 16.5. */
-    .is-leaving .launch-ball img {
-      --eye: radial-gradient(circle at 37% 43.25%, transparent calc(var(--size) * .042),
-                             black calc(var(--size) * .044));
-      -webkit-mask-image: var(--eye);
-      mask-image: var(--eye);
+    .launch-cover, .launch-face, .launch-eye {
+      position: absolute;
+      background: #101729;
     }
+    /* Surround the masked artwork with solid navy instead of a giant shadow. */
+    .launch-cover--north { left: -100vmax; right: -100vmax; bottom: calc(100% - 1px); height: 100vmax; }
+    .launch-cover--south { left: -100vmax; right: -100vmax; top: calc(100% - 1px); height: 100vmax; }
+    .launch-cover--west { right: calc(100% - 1px); top: 0; bottom: 0; width: 100vmax; }
+    .launch-cover--east { left: calc(100% - 1px); top: 0; bottom: 0; width: 100vmax; }
+    .launch-face, .launch-eye { inset: 0; }
+    .launch-ball img { display: block; width: 100%; height: 100%; }
+    /* Static hole in the 384px artwork, centered on the left eye (142,166).
+       A second copy of the eye covers it until its opacity animates away. */
+    .is-leaving .launch-face {
+      --eye-mask: radial-gradient(circle at 37% 43.25%,
+        transparent 0 calc(var(--size) * .0415), #000 calc(var(--size) * .0435));
+      -webkit-mask-image: var(--eye-mask);
+      mask-image: var(--eye-mask);
+    }
+    .launch-eye {
+      clip-path: circle(calc(var(--size) * .045) at 37% 43.25%);
+      will-change: opacity;
+    }
+    html.launch-transition { overflow: hidden; }
   </style>
   <title>Baseball Sim</title>
 </head>
@@ -56,72 +69,151 @@
   <div id="root"></div>
   <div id="launch-splash" aria-hidden="true">
     <div class="launch-ball">
-      <img src="/icons/splash-ball.png" alt="" width="384" height="384" decoding="sync" />
+      <div class="launch-cover launch-cover--north"></div>
+      <div class="launch-cover launch-cover--south"></div>
+      <div class="launch-cover launch-cover--west"></div>
+      <div class="launch-cover launch-cover--east"></div>
+      <div class="launch-face">
+        <img src="/icons/splash-ball.png" alt="" width="384" height="384" decoding="sync" />
+      </div>
+      <div class="launch-eye">
+        <img src="/icons/splash-ball.png" alt="" width="384" height="384" decoding="sync" />
+      </div>
     </div>
   </div>
   <script>
-    // Plays the launch animation once the app has rendered (the lazy game
-    // chunk is in #root), after at least 300 ms, and never later than 4 s.
+    // The V3 splash: centered anticipation, then a direct zoom through a fixed eye.
+    // Wait for the real scene, with a bounded fallback for slow/failed startup.
     (function () {
       var splash = document.getElementById('launch-splash');
-      if (!splash) return;
       var root = document.getElementById('root');
-      var start = performance.now();
-      var MIN_MS = 300, MAX_MS = 4000;
+      if (!splash || !root) return;
       var ball = splash.querySelector('.launch-ball');
-      // Android centers the system icon on the screen, above the center
-      // of the content area when the status bar occupies the top inset.
+      var eye = splash.querySelector('.launch-eye');
+      var start = performance.now();
+      var MIN_MS = 220, MAX_MS = 4000, DURATION = 650;
+      var done = false, removed = false;
+      var animations = [];
+      var observer, poll, minTimer, maxTimer, cleanupTimer, raf1, raf2;
+
+      // Preserve the handoff from Android's native standalone splash.
       if (matchMedia('(display-mode: standalone)').matches && /Android/.test(navigator.userAgent)) {
         var inset = Math.max(0, Math.min(48, screen.height - innerHeight));
         splash.style.setProperty('--status-offset', inset / 2 + 'px');
       }
-      var done = false;
-      function remove() {
-        window.removeEventListener('resize', remove);
-        splash.remove();
+
+      function stopWaiting() {
+        if (observer) observer.disconnect();
+        clearInterval(poll);
+        clearTimeout(minTimer);
+        clearTimeout(maxTimer);
       }
-      function leave() {
+
+      function remove() {
+        if (removed) return;
+        removed = true;
+        done = true;
+        stopWaiting();
+        clearTimeout(cleanupTimer);
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+        window.removeEventListener('resize', remove);
+        document.documentElement.classList.remove('launch-transition');
+        splash.remove();
+        animations.forEach(function (animation) { animation.cancel(); });
+      }
+
+      function animateExit() {
+        if (removed) return;
+        var rect = ball.getBoundingClientRect();
+        if (!rect.width || !rect.height) { remove(); return; }
+        var width = splash.clientWidth, height = splash.clientHeight;
+        var dx = rect.width * .13, dy = rect.height * .0675;
+        // The eye's screen position after the centered 20% pullback.
+        var eyeX = rect.left + rect.width / 2 - dx * .8;
+        var eyeY = rect.top + rect.height / 2 - dy * .8;
+        var end = Math.hypot(Math.max(eyeX, width - eyeX),
+          Math.max(eyeY, height - eyeY)) / (rect.width * .0415) * 1.10;
+        end = Math.max(1.05, end);
+
+        function smooth(t) { return t * t * (3 - 2 * t); }
+        var frames = [];
+        // Match the approved V3 demo's timing and continuous log-scale acceleration.
+        // Precompute all transforms once; no layout reads or JS frame loop during playback.
+        for (var i = 0; i <= 130; i++) {
+          var ms = i * 5;
+          var scale;
+          if (ms <= 160) {
+            scale = 1 - .20 * smooth(ms / 160);
+          } else if (ms <= 195) {
+            scale = .80;
+          } else if (ms <= 300) {
+            var t = (ms - 195) / 105;
+            scale = .80 + .25 * t * t;
+          } else {
+            var progress = (ms - 300) / 350;
+            var logEnd = Math.log(end / 1.05);
+            var slope = logEnd ? (.5 / 105) / 1.05 * 350 / logEnd : 0;
+            var growth = slope * progress + (1 - slope) * progress * progress;
+            scale = 1.05 * Math.exp(logEnd * growth);
+          }
+          // Only compensate for the centered pullback. From the reversal onward,
+          // the eye is fixed on screen: no pan, no changing transform origin.
+          var offset = ms <= 160 ? 1 - scale : .20;
+          frames.push({
+            offset: ms / DURATION,
+            transform: 'translate(' + dx * offset + 'px,' + dy * offset + 'px) scale(' + scale + ')'
+          });
+        }
+
+        var timing = { duration: DURATION, fill: 'both' };
+        try {
+          document.documentElement.classList.add('launch-transition');
+          splash.classList.add('is-leaving');
+          var zoom = ball.animate(frames, timing);
+          animations.push(zoom);
+          animations.push(eye.animate([
+            { opacity: 1, offset: 0 },
+            { opacity: 1, offset: 235 / DURATION, easing: 'ease-in-out' },
+            { opacity: 0, offset: 355 / DURATION },
+            { opacity: 0, offset: 1 }
+          ], timing));
+          animations.push(root.animate([
+            { transform: 'scale(1.1)', offset: 0 },
+            { transform: 'scale(1.1)', offset: 235 / DURATION, easing: 'cubic-bezier(.2,.65,.2,1)' },
+            { transform: 'scale(1)', offset: 1 }
+          ], timing));
+          zoom.onfinish = zoom.oncancel = remove;
+          cleanupTimer = setTimeout(remove, DURATION + 300);
+        } catch (error) {
+          remove();
+        }
+      }
+
+      function leave(ready) {
         if (done) return;
         done = true;
-        observer.disconnect();
-        if (matchMedia('(prefers-reduced-motion: reduce)').matches ||
-            !ball.animate || !CSS.supports('mask-image', 'radial-gradient(black, transparent)')) {
+        stopWaiting();
+        var mask = 'radial-gradient(black, transparent)';
+        if (!ready || matchMedia('(prefers-reduced-motion: reduce)').matches ||
+            !ball.animate || !eye.animate || !root.animate ||
+            !(CSS.supports('mask-image', mask) || CSS.supports('-webkit-mask-image', mask))) {
           remove();
           return;
         }
-        var rect = ball.getBoundingClientRect();
-        var width = splash.clientWidth, height = splash.clientHeight;
-        var dx = width / 2 - (rect.left + rect.width * .37);
-        var dy = height / 2 - (rect.top + rect.height * .4325);
-        // Leave clearance for the soft edge of the eye at the farthest corner.
-        var end = Math.hypot(width, height) / (rect.width * .08);
-        var frames = [];
-        // Interpolate in log scale so the first part of the zoom stays legible.
-        // Both phases have zero velocity at the reversal.
-        for (var i = 0; i <= 90; i++) {
-          var t = i / 90;
-          var pull = Math.min(1, t / .3);
-          var zoom = Math.max(0, (t - .3) / .7);
-          var pan = Math.min(1, zoom * 2);
-          pan *= pan * (3 - 2 * pan);
-          var scale = 1 - .16 * pull * pull * (3 - 2 * pull);
-          // Keep the pullback centered before steering into the eye.
-          var x = dx * pan + rect.width * .13 * (1 - scale) * (1 - pan);
-          var y = dy * pan + rect.height * .0675 * (1 - scale) * (1 - pan);
-          scale *= Math.pow(end / .84, zoom * zoom * (2 - zoom));
-          frames.push({ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' });
-        }
-        splash.classList.add('is-leaving');
-        var animation = ball.animate(frames, { duration: 850, fill: 'forwards' });
-        animation.onfinish = animation.oncancel = remove;
         window.addEventListener('resize', remove, { once: true });
-        setTimeout(remove, 1200);
+        // Give the newly mounted field a paint before the compositor starts the reveal.
+        cleanupTimer = setTimeout(remove, 1200);
+        raf1 = requestAnimationFrame(function () {
+          raf2 = requestAnimationFrame(function () {
+            clearTimeout(cleanupTimer);
+            animateExit();
+          });
+        });
       }
-      // The game chunk mounting is not enough: it then builds the field on the
-      // main thread, which would freeze the animation. Wait until the field is
-      // ready (the "Getting the field ready" status is gone).
+
       function rendered() {
-        if (!root || !root.querySelector('.sim-main')) return false;
+        if (!root.querySelector('.sim-main')) return false;
         if (root.querySelector('[role="alert"]')) return true;
         var statuses = root.querySelectorAll('[role="status"]');
         for (var i = 0; i < statuses.length; i++) {
@@ -129,15 +221,18 @@
         }
         return !!root.querySelector('canvas');
       }
+
       function check() {
+        if (done) return;
         var elapsed = performance.now() - start;
-        if (elapsed >= MAX_MS || (rendered() && elapsed >= MIN_MS)) leave();
+        if (elapsed >= MAX_MS) leave(rendered());
+        else if (elapsed >= MIN_MS && rendered()) leave(true);
       }
-      var observer = new MutationObserver(check);
-      if (root) observer.observe(root, { childList: true, subtree: true });
-      var timer = setInterval(function () { check(); if (done) clearInterval(timer); }, 50);
-      setTimeout(check, MIN_MS);
-      setTimeout(leave, MAX_MS);
+      observer = new MutationObserver(check);
+      observer.observe(root, { childList: true, subtree: true });
+      poll = setInterval(check, 50);
+      minTimer = setTimeout(check, MIN_MS);
+      maxTimer = setTimeout(function () { leave(rendered()); }, MAX_MS);
     })();
   </script>
   <script type="module" src="/src/main.jsx"></script>
