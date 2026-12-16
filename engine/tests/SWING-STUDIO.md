@@ -1,6 +1,6 @@
 # Swing Studio
 
-Open [Corey Seager in Swing Studio](seager.html?edit&frame=122) under the Vite server's `/mlb-stat-underground/engine/tests/` path. Open video accepts the local 29.21-second cut of **3rd HR.mp4**. The video stays on this device. The model works without it.
+Open [Corey Seager in Swing Studio](seager.html?edit&frame=122) under the Vite server's `/baseball-sim/engine/tests/` path. Open video accepts the local 29.21-second cut of **3rd HR.mp4**. The video stays on this device. The model works without it.
 
 ## Match a pose
 

@@ -82,7 +82,7 @@ Rebuild both targets after changes to Rust or `engine/league.json`. The last com
 
 ### Animation model
 
-To inspect a swing frame by frame in development, open `/mlb-stat-underground/engine/tests/swing.html` on the Vite dev server. The test page shows twelve poses at fixed times relative to plate crossing. Switch between first base and third base to check the elbows, hand path and bat motion from both sides. The fixtures use synthetic pitches. The animation test also samples both arms every 2 ms through representative swings, takes and bunts.
+To inspect a swing frame by frame in development, open `/baseball-sim/engine/tests/swing.html` on the Vite dev server. The test page shows twelve poses at fixed times relative to plate crossing. Switch between first base and third base to check the elbows, hand path and bat motion from both sides. The fixtures use synthetic pitches. The animation test also samples both arms every 2 ms through representative swings, takes and bunts.
 
 **Video overlay** on that page lets you load the reference MP4 locally, step frames and blend in the model. The side and umpire presets use approximate contact times of 5.69 and 1.99 seconds for the supplied two-angle clip. The video is not bundled.
 

@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { matchup } from './motion';
 import type { Game, Play, Team } from './types';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
-import { teamLogoUrl } from '../../utils/mlbHelpers.js';
+import { teamLogoUrl } from '../../utils/teamLogos.js';
 
 export type ScorebugStyle = 'fox' | 'classic' | 'rsn';
 export type ScorebugSize = 'small' | 'medium' | 'large';
