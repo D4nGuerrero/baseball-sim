@@ -22,6 +22,9 @@
       inset: 0;
       z-index: 2147483647;
       overflow: hidden;
+      overflow: clip;
+      contain: paint;
+      isolation: isolate;
       background: #101729;
       touch-action: none;
     }
@@ -34,6 +37,12 @@
       left: 50%;
       top: calc(50% - var(--status-offset, 0px));
       margin: calc(var(--size) / -2);
+      transform-origin: 50% 50%;
+      will-change: transform;
+    }
+    .launch-portal {
+      position: absolute;
+      inset: 0;
       transform-origin: 37% 43.25%;
       will-change: transform;
     }
@@ -42,10 +51,10 @@
       background: #101729;
     }
     /* Surround the masked artwork with solid navy instead of a giant shadow. */
-    .launch-cover--north { left: -100vmax; right: -100vmax; bottom: calc(100% - 1px); height: 100vmax; }
-    .launch-cover--south { left: -100vmax; right: -100vmax; top: calc(100% - 1px); height: 100vmax; }
-    .launch-cover--west { right: calc(100% - 1px); top: 0; bottom: 0; width: 100vmax; }
-    .launch-cover--east { left: calc(100% - 1px); top: 0; bottom: 0; width: 100vmax; }
+    .launch-cover--north { left: -100vw; right: -100vw; bottom: calc(100% - 1px); height: 100vh; }
+    .launch-cover--south { left: -100vw; right: -100vw; top: calc(100% - 1px); height: 100vh; }
+    .launch-cover--west { right: calc(100% - 1px); top: 0; bottom: 0; width: 100vw; }
+    .launch-cover--east { left: calc(100% - 1px); top: 0; bottom: 0; width: 100vw; }
     .launch-face, .launch-eye { inset: 0; }
     .launch-ball img { display: block; width: 100%; height: 100%; }
     /* Static hole in the 384px artwork, centered on the left eye (142,166).
@@ -60,7 +69,6 @@
       clip-path: circle(calc(var(--size) * .045) at 37% 43.25%);
       will-change: opacity;
     }
-    html.launch-transition { overflow: hidden; }
   </style>
   <title>Baseball Sim</title>
 </head>
@@ -69,6 +77,7 @@
   <div id="root"></div>
   <div id="launch-splash" aria-hidden="true">
     <div class="launch-ball">
+      <div class="launch-portal">
       <div class="launch-cover launch-cover--north"></div>
       <div class="launch-cover launch-cover--south"></div>
       <div class="launch-cover launch-cover--west"></div>
@@ -78,6 +87,7 @@
       </div>
       <div class="launch-eye">
         <img src="/icons/splash-ball.png" alt="" width="384" height="384" decoding="sync" />
+      </div>
       </div>
     </div>
   </div>
@@ -89,12 +99,14 @@
       var root = document.getElementById('root');
       if (!splash || !root) return;
       var ball = splash.querySelector('.launch-ball');
+      var portal = splash.querySelector('.launch-portal');
       var eye = splash.querySelector('.launch-eye');
       var start = performance.now();
-      var MIN_MS = 220, MAX_MS = 4000, DURATION = 650;
+      var MAX_MS = 4000, DURATION = 520;
+      var PULL = 120, HOLD = 15, REBOUND = 75;
       var done = false, removed = false;
       var animations = [];
-      var observer, poll, minTimer, maxTimer, cleanupTimer, raf1, raf2;
+      var observer, poll, maxTimer, cleanupTimer, raf1, raf2;
 
       // Preserve the handoff from Android's native standalone splash.
       if (matchMedia('(display-mode: standalone)').matches && /Android/.test(navigator.userAgent)) {
@@ -105,7 +117,6 @@
       function stopWaiting() {
         if (observer) observer.disconnect();
         clearInterval(poll);
-        clearTimeout(minTimer);
         clearTimeout(maxTimer);
       }
 
@@ -118,7 +129,6 @@
         cancelAnimationFrame(raf1);
         cancelAnimationFrame(raf2);
         window.removeEventListener('resize', remove);
-        document.documentElement.classList.remove('launch-transition');
         splash.remove();
         animations.forEach(function (animation) { animation.cancel(); });
       }
@@ -136,53 +146,54 @@
           Math.max(eyeY, height - eyeY)) / (rect.width * .0415) * 1.10;
         end = Math.max(1.05, end);
 
-        function smooth(t) { return t * t * (3 - 2 * t); }
-        var frames = [];
-        // Match the approved V3 demo's timing and continuous log-scale acceleration.
-        // Precompute all transforms once; no layout reads or JS frame loop during playback.
-        for (var i = 0; i <= 130; i++) {
-          var ms = i * 5;
+        // Two independent, nested transforms: the outer ball only shrinks around
+        // its center, then stays at .8. The inner portal ONLY scales around its
+        // eye. No translation, panning, or changing transform-origin at any point.
+        var forward = PULL + HOLD;
+        var reboundEnd = forward + REBOUND;
+        var zoomDuration = DURATION - reboundEnd;
+        var frames = [{ offset: 0, transform: 'scale(1)' }];
+        var logEnd = Math.log(end / 1.05);
+        var slope = (.5 / REBOUND) / 1.05 * zoomDuration / logEnd;
+        for (var ms = forward; ms <= DURATION; ms += 5) {
           var scale;
-          if (ms <= 160) {
-            scale = 1 - .20 * smooth(ms / 160);
-          } else if (ms <= 195) {
-            scale = .80;
-          } else if (ms <= 300) {
-            var t = (ms - 195) / 105;
-            scale = .80 + .25 * t * t;
+          if (ms <= reboundEnd) {
+            var t = (ms - forward) / REBOUND;
+            scale = .8 + .25 * t * t;
           } else {
-            var progress = (ms - 300) / 350;
-            var logEnd = Math.log(end / 1.05);
-            var slope = logEnd ? (.5 / 105) / 1.05 * 350 / logEnd : 0;
-            var growth = slope * progress + (1 - slope) * progress * progress;
+            var t = (ms - reboundEnd) / zoomDuration;
+            var growth = slope * t + (1 - slope) * t * t;
             scale = 1.05 * Math.exp(logEnd * growth);
           }
-          // Only compensate for the centered pullback. From the reversal onward,
-          // the eye is fixed on screen: no pan, no changing transform origin.
-          var offset = ms <= 160 ? 1 - scale : .20;
-          frames.push({
-            offset: ms / DURATION,
-            transform: 'translate(' + dx * offset + 'px,' + dy * offset + 'px) scale(' + scale + ')'
-          });
+          frames.push({ offset: ms / DURATION, transform: 'scale(' + scale / .8 + ')' });
+        }
+        if (frames[frames.length - 1].offset !== 1) {
+          frames.push({ offset: 1, transform: 'scale(' + end / .8 + ')' });
         }
 
         var timing = { duration: DURATION, fill: 'both' };
         try {
-          document.documentElement.classList.add('launch-transition');
           splash.classList.add('is-leaving');
-          var zoom = ball.animate(frames, timing);
+          var pullback = ball.animate([
+            { transform: 'scale(1)', offset: 0, easing: 'ease-in-out' },
+            { transform: 'scale(.8)', offset: PULL / DURATION },
+            { transform: 'scale(.8)', offset: 1 }
+          ], timing);
+          animations.push(pullback);
+          var zoom = portal.animate(frames, timing);
           animations.push(zoom);
           animations.push(eye.animate([
             { opacity: 1, offset: 0 },
-            { opacity: 1, offset: 235 / DURATION, easing: 'ease-in-out' },
-            { opacity: 0, offset: 355 / DURATION },
+            { opacity: 1, offset: (forward + 25) / DURATION, easing: 'ease-in-out' },
+            { opacity: 0, offset: (reboundEnd + 35) / DURATION },
             { opacity: 0, offset: 1 }
           ], timing));
-          animations.push(root.animate([
-            { transform: 'scale(1.1)', offset: 0 },
-            { transform: 'scale(1.1)', offset: 235 / DURATION, easing: 'cubic-bezier(.2,.65,.2,1)' },
-            { transform: 'scale(1)', offset: 1 }
-          ], timing));
+          // Synchronize all three tracks on the same timeline. The live React /
+          // WebGL root is never transformed or clipped (unlike the mock demo).
+          var timelineStart = document.timeline.currentTime;
+          if (timelineStart !== null) {
+            animations.forEach(function (animation) { animation.startTime = timelineStart; });
+          }
           zoom.onfinish = zoom.oncancel = remove;
           cleanupTimer = setTimeout(remove, DURATION + 300);
         } catch (error) {
@@ -196,7 +207,7 @@
         stopWaiting();
         var mask = 'radial-gradient(black, transparent)';
         if (!ready || matchMedia('(prefers-reduced-motion: reduce)').matches ||
-            !ball.animate || !eye.animate || !root.animate ||
+            !ball.animate || !portal.animate || !eye.animate ||
             !(CSS.supports('mask-image', mask) || CSS.supports('-webkit-mask-image', mask))) {
           remove();
           return;
@@ -226,12 +237,11 @@
         if (done) return;
         var elapsed = performance.now() - start;
         if (elapsed >= MAX_MS) leave(rendered());
-        else if (elapsed >= MIN_MS && rendered()) leave(true);
+        else if (rendered()) leave(true);
       }
       observer = new MutationObserver(check);
       observer.observe(root, { childList: true, subtree: true });
       poll = setInterval(check, 50);
-      minTimer = setTimeout(check, MIN_MS);
       maxTimer = setTimeout(function () { leave(rendered()); }, MAX_MS);
     })();
   </script>
