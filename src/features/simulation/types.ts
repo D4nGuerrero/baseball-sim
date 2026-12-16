@@ -125,6 +125,12 @@ export interface FieldThrow {
   release: number;
   caught: number;
 }
+export interface FieldAttempt {
+  zone: number;
+  reaction: number;
+  at: number;
+  run: number;
+}
 export interface FieldPlay {
   cover_first?: number | null;
   starts: [number, number][];
@@ -135,6 +141,7 @@ export interface FieldPlay {
   style: 'catch' | 'dive' | 'wall' | 'slide' | 'scoop';
   air: boolean;
   path: [number, number, number, number][];
+  attempts?: FieldAttempt[];
   throws: FieldThrow[];
   solo: boolean;
   call: number;

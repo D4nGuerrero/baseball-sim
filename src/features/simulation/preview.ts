@@ -21,6 +21,7 @@ export const testPlays = [
 export const defensePlays = [
   'High fly to left',
   'Diving catch',
+  'Diving stop',
   'Sliding stop',
   'Wall catch',
   'Cutoff relay',
@@ -56,6 +57,7 @@ export const situations = {
     'Infield single',
     'Double play',
     'Diving catch',
+    'Diving stop',
     'Sliding stop',
     'Wall catch',
     'Cutoff relay',
@@ -220,7 +222,8 @@ function matchesScenario(e: Play, test: TestPlay) {
   const play = e.fielding;
   if (test === 'High fly to left')
     return play?.zone === 4 && play.air && (e.pitch.flight?.hang ?? 0) >= 6;
-  if (test === 'Diving catch') return play?.style === 'dive';
+  if (test === 'Diving catch') return play?.style === 'dive' && play.air;
+  if (test === 'Diving stop') return play?.style === 'dive' && !play.air;
   if (test === 'Sliding stop') return play?.style === 'slide';
   if (test === 'Wall catch') return play?.style === 'wall';
   if (test === 'Cutoff relay') return play?.throws[0]?.bag === 0;

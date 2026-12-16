@@ -307,7 +307,7 @@ export class StadiumWorld {
       // A new live assignment takes priority over a remaining walk back.
       const f = event.fielding;
       if (f && !this.changing) {
-        for (const zone of [f.zone, ...f.throws.map((leg) => leg.zone)]) {
+        for (const { zone } of [f, ...f.throws, ...(f.attempts ?? [])]) {
           const a = this.defenders[zone];
           if (a.target === 'Fielding' && this.traveling.delete(a)) a.jobs = [];
         }

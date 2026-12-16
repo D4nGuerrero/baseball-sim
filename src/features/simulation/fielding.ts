@@ -1,4 +1,4 @@
-import type { FieldPlay, FieldThrow, Play } from './types';
+import type { FieldAttempt, FieldPlay, FieldThrow, Play } from './types';
 import { body, callAtFirst, limitReach, steps } from './defense.ts';
 import { shouldersOf, type Pose } from './athlete.ts';
 import { v, type V } from './diamond3d.ts';
@@ -29,8 +29,9 @@ export function fieldSummary(f: FieldPlay) {
     [f.zone, ...f.throws.map((x) => x.zone)].map((i) => numbers[i]).join('–') + (f.solo ? 'U' : '');
   const race = f.solo || f.throws.at(-1)?.bag === 1;
   const margin = Math.abs(f.first - f.call);
-  return seq + ' · ' + moves[f.style] + (race ? ' · ' + margin.toFixed(2) + ' s at first' : '');
+  return seq + ' · ' + moveLabel(f) + (race ? ' · ' + margin.toFixed(2) + ' s at first' : '');
 }
+const moveLabel = (f: FieldPlay) => f.style === 'dive' && !f.air ? 'Diving stop' : moves[f.style];
 export function liveCaption(e: Play, t: number) {
   const f = e.fielding!;
   if (t < 0.28) return '';
@@ -62,7 +63,7 @@ export function liveCaption(e: Play, t: number) {
         ? 'Under it'
         : 'Tracking'
       : t < f.pickup + 0.24
-        ? moves[f.style]
+        ? moveLabel(f)
         : f.solo
           ? 'To the bag'
           : 'Transfer';
@@ -180,6 +181,23 @@ function gather(p: Pose, at: number, t: number, leg?: FieldThrow) {
   return limitReach(p);
 }
 
+// Trail the push-off leg, tuck the opposite knee and brace with the bare
+// hand as the chest lands. The glove stays independently locked to the ball.
+function layOut(p: Pose, drive: V, dt: number, amount: number) {
+  const across = side(drive);
+  const flight = 1 - ease(0, 0.24, dt);
+  for (const i of [0, 1]) {
+    const foot = p.hip.clone().addScaledVector(drive, i ? -2.25 : -2.83)
+      .addScaledVector(across, i ? 0.61 : -0.42).setY(0.25 + flight * (i ? 1.12 : 0.52));
+    p.feet[i].lerp(foot, amount);
+    p.knees[i].lerp(foot.clone().lerp(p.hip, 0.5).setY(i ? 0.26 : 0.34 + 0.46 * flight), amount);
+  }
+  const brace = shouldersOf(p)[0].addScaledVector(drive, 1.45 * flight + 0.19)
+    .setY(0.24 + 0.68 * flight);
+  p.hands[0].lerp(brace, amount);
+  p.elbows[0].lerp(brace.clone().addScaledVector(drive, -0.83).add(v(0, 0.4, 0)), amount);
+}
+
 function fielder(f: FieldPlay, t: number) {
   const target = incoming(f, f.pickup);
   const ground = target.clone().setY(0);
@@ -192,7 +210,8 @@ function fielder(f: FieldPlay, t: number) {
   const dive = f.style === 'dive',
     slide = f.style === 'slide';
   const low = dive || slide;
-  const reach = ease(low ? -0.46 : -0.3, 0, dt);
+  const stop = dive && !f.air;
+  const reach = ease(stop ? Math.max(-0.36, f.reaction - f.pickup) : low ? -0.46 : -0.3, 0, dt);
   const recover = low ? (dive ? 1.22 : 0.86) : 0.34;
   const bend = reach * (1 - ease(dive ? 0.36 : 0.03, recover, dt));
   const gloveHeight = target.y;
@@ -208,7 +227,7 @@ function fielder(f: FieldPlay, t: number) {
           : 1.22;
   const plant = ground.clone().addScaledVector(drive, -extend).addScaledVector(side(drive), -0.48);
   const walk = route(from, plant, f.reaction, f.set, t);
-  const turn = ease(0, Math.min(recover, (next?.release ?? Infinity) - f.pickup - 0.2), dt);
+  const turn = ease(stop ? 0.32 : 0, Math.min(recover, (next?.release ?? Infinity) - f.pickup - 0.2), dt);
   let root = walk.point;
   const face = facing(
     facing(from.clone().negate(), drive, ease(f.reaction, Math.min(f.reaction + 0.27, f.set), t)),
@@ -233,7 +252,7 @@ function fielder(f: FieldPlay, t: number) {
   // Land after the grab before pushing off the grass. Keep the pocket
   // locked to the incoming sample at the instant of possession.
   const height = dive
-    ? Math.max(0.55, gloveHeight - 0.15 - 16.087 * Math.max(0, dt) ** 2)
+    ? Math.max(0.55, (stop ? 1.12 : gloveHeight - 0.15) - 16.087 * Math.max(0, dt) ** 2)
     : slide
       ? 0.82
       : 2.57 - 1.16 * crouch;
@@ -248,7 +267,7 @@ function fielder(f: FieldPlay, t: number) {
   steps(p, walk);
   for (const [i, foot] of p.feet.entries()) {
     foot.y += rise;
-    if (low) {
+    if (low && !stop) {
       const legs = root
         .clone()
         .addScaledVector(drive, dive ? -2.55 : i ? 1.83 : -0.82)
@@ -264,6 +283,7 @@ function fielder(f: FieldPlay, t: number) {
       );
     }
   }
+  if (stop) layOut(p, drive, dt, bend);
   if (f.solo) p.feet[0].lerp(firstBase.clone().setY(0.375), ease(f.call - 0.17, f.call, t));
   p.look = yaw(facing(face, ground.clone().sub(root), 1 - turn));
   p.tilt = (0.45 * crouch - 0.41 * (1 - crouch)) * bend;
@@ -288,6 +308,50 @@ function fielder(f: FieldPlay, t: number) {
   p.hands[1].lerp(pocket, reach);
   p.elbows[1].addScaledVector(face, 0.67 * bend);
   return gather(p, f.pickup, t, next);
+}
+
+// The ball keeps its recorded path through a miss. Only cover ground the
+// defender had time to run, leaving room for a last step and an open glove.
+function attemptPlan(f: FieldPlay, a: FieldAttempt) {
+  const from = point(f.starts[a.zone]);
+  const target = incoming(f, a.at);
+  const drive = target.clone().setY(0).sub(from);
+  const gap = drive.length();
+  drive.normalize();
+  const low = clamp((3.1 - target.y) / 2.4);
+  const distance = clamp(gap - (2.1 + 1.35 * low), 0, a.run);
+  const plant = from.clone().addScaledVector(drive, distance);
+  // Lunge for a close play. For a ball several strides away, break and
+  // pull up without going to the ground.
+  const effort = 1 - ease(5, 11, gap - distance);
+  const dive = a.zone < 4 && low > 0.9 && gap > 5 && effort > 0.7 && a.at - a.reaction >= 0.3;
+  const recover = a.at + (dive ? 1.22 : 0.4 + 0.38 * effort * low);
+  return { ...a, from, target, drive, plant, low, effort, recover, dive };
+}
+
+function attemptPose(plan: ReturnType<typeof attemptPlan>, t: number, watch: V) {
+  const { from, drive, plant, target, reaction, at, low, effort, recover } = plan;
+  const walk = route(from, plant, reaction, at, t);
+  const turn = ease(reaction, Math.min(reaction + 0.27, at), t);
+  const pullUp = ease(at + (plan.dive ? 0.36 : 0.09), recover, t);
+  const face = facing(facing(from.clone().negate(), drive, turn), watch.sub(plant), pullUp);
+  const reach = ease(Math.max(reaction, at - 0.38), at, t) * (1 - pullUp);
+  const bend = plan.dive ? reach : low * effort * reach;
+  const height = plan.dive ? Math.max(0.55, 1.12 - 16.087 * Math.max(0, t - at) ** 2) : 1.05;
+  const p = body(walk.point, face, mix(2.6, height, bend), mix(0.53, plan.dive ? 1.675 : 1.58, bend), 0.61 + 0.34 * bend);
+  steps(p, walk);
+  p.feet[1].addScaledVector(drive, 1.2 * bend);
+  p.feet[0].addScaledVector(drive, -1.3 * bend);
+  p.knees[0].lerp(p.feet[0].clone().addScaledVector(drive, 1.25), bend);
+  if (plan.dive) layOut(p, drive, t - at, bend);
+  p.hands[1].lerp(target, reach * effort);
+  p.elbows[1].addScaledVector(drive, 0.65 * reach * effort);
+  p.tilt = 0.46 * bend;
+  p.gloveYaw = p.yaw;
+  p.gloveTilt = -0.52 * bend;
+  p.gloveRoll = 0.24 + 2.8 * bend;
+  p.gloveClose = 0;
+  return limitReach(p);
 }
 
 // Bend up the fair side of the line, finishing parallel to the runner.
@@ -332,12 +396,24 @@ function receiver(f: FieldPlay, i: number, t: number) {
   const from = i ? point(f.throws[i - 1].spot) : incoming(f, f.pickup).setY(0);
   const bag = point(leg.spot),
     toward = from.sub(bag).normalize();
-  const start = point(f.starts[leg.zone]);
+  let start = point(f.starts[leg.zone]);
+  let depart = 0.24;
   const set = bag.clone().addScaledVector(toward, 0.79).addScaledVector(side(toward), -0.37);
+  // A middle infielder can miss a grounder and still be the cutoff man.
+  // Prioritize covering the base when there isn't time to do both.
+  const attempt = f.attempts?.find((a) => a.zone === leg.zone);
+  if (attempt) {
+    const plan = attemptPlan(f, attempt);
+    if (plan.recover + 0.71 + plan.plant.distanceTo(set) / 26 <= leg.caught) {
+      if (t < plan.recover) return attemptPose(plan, t, set);
+      start = plan.plant;
+      depart = plan.recover;
+    }
+  }
   const walk =
     leg.zone === 8 && f.cover_first
       ? coverRoute(f, set, t)
-      : route(start, set, 0.24, leg.caught - 0.21, t);
+      : route(start, set, depart, leg.caught - 0.21, t);
   const plant = ease(leg.caught - 0.43, leg.caught - 0.06, t);
   const turn = next ? ease(leg.caught, next.release - 0.2, t) : 0;
   const approachFace = facing(
@@ -403,6 +479,11 @@ export function liveFrame(f: FieldPlay, t: number) {
     { zone: f.zone, pose: fielder(f, t) },
     ...f.throws.map((leg, i) => ({ zone: leg.zone, pose: receiver(f, i, t) })),
   ];
+  for (const attempt of f.attempts ?? []) {
+    if (players.some((player) => player.zone === attempt.zone)) continue;
+    const pose = attemptPose(attemptPlan(f, attempt), t, incoming(f, f.pickup));
+    players.push({ zone: attempt.zone, pose });
+  }
   const atFirst = f.solo || f.throws.at(-1)?.bag === 1;
   const umpire = atFirst
     ? callAtFirst({ caught: f.call, call: f.call + 0.14, safe: f.first <= f.call }, t)

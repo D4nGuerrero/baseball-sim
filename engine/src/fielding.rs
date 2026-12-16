@@ -34,6 +34,18 @@ pub struct Throw {
     pub caught: f64,
 }
 
+// A break on a passing ball, without possession. Use the same read and
+// acceleration as the intercept test, including on a failed pickup.
+#[derive(Serialize, Debug, Clone, Copy)]
+pub struct Attempt {
+    zone: usize,
+    reaction: f64,
+    at: f64,
+    run: f64,
+    #[serde(skip)]
+    margin: f64,
+}
+
 #[derive(Serialize, Debug)]
 pub struct Play {
     pub starts: [Point; 9],
@@ -44,6 +56,8 @@ pub struct Play {
     pub style: &'static str,
     pub air: bool,
     pub path: Vec<[f64; 4]>, // t,x,y,z, through first possession
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<Attempt>,
     pub throws: Vec<Throw>,
     pub solo: bool,
     // Seconds from plate crossing to the pitcher's foot on first.
@@ -55,6 +69,8 @@ pub struct Play {
     exchange: f64,
     #[serde(skip)]
     arm: f64,
+    #[serde(skip)]
+    arm_bonus: [f64; 7],
     #[serde(skip)]
     pub extra: [bool; 3],
 }
@@ -84,7 +100,12 @@ impl Play {
         } else {
             ready
         };
-        let arm = if flip { 54. } else { self.arm };
+        let sender = self.throws.last().map_or(self.zone, |leg| leg.zone);
+        let arm = if flip {
+            54.
+        } else {
+            self.arm + self.arm_bonus.get(sender).copied().unwrap_or_default()
+        };
         let flight = (range / (arm - (range - 110.).max(0.) * 0.09)).max(0.19);
         let cover = if zone == 8 {
             self.cover_first.expect("pitcher is covering first")
@@ -150,7 +171,7 @@ fn touch(speed: f64, from: usize, to: usize) -> f64 {
     start + (90. * (to - from) as f64 - lead) / speed + brake
 }
 
-fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
+fn intercept(d: &Delivery, def: &Team, cfg: &Settings, side: usize, rng: &mut Rng) -> Play {
     let f = d.flight.as_ref().unwrap();
     let [x0, y0, z0] = d
         .impact
@@ -162,7 +183,11 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
         let a = (angle + if depth > 60. { cfg.shift } else { 0. }).to_radians();
         [a.sin() * depth, -a.cos() * depth]
     });
-    let reads = ALIGNMENT.map(|(_, depth, speed)| {
+    let skills = &cfg.field_skills[side];
+    let skill = |zone: usize| skills.get(zone).copied().unwrap_or_default();
+    let reads: [(_, _); 9] = std::array::from_fn(|zone| {
+        let (_, depth, speed) = ALIGNMENT[zone];
+        let rating = skill(zone);
         let reaction = if depth < 60. {
             0.69
         } else if depth > 200. {
@@ -171,8 +196,9 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
             0.24
         };
         (
-            reaction + 0.16 * rng.unit(),
-            speed * (0.85 + 0.13 * rng.unit() + def.defense * 1.6),
+            reaction + 0.16 * rng.unit() - rating.reaction_ms.clamp(-100., 100.) / 1000.,
+            speed * (0.85 + 0.13 * rng.unit() + def.defense * 1.6)
+                * (1. + rating.speed_pct.clamp(-25., 25.) / 100.),
         )
     });
     let mut path = vec![[offset, x0, y0, z0]];
@@ -183,6 +209,7 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
     let mut wall = None;
     let mut next = 0.04;
     let mut bobble = None;
+    let mut attempts: [Option<Attempt>; 7] = [None; 7];
     loop {
         // Do not step across the last playable instant on a descending ball.
         let t = if next >= f.hang && next - 0.04 < f.hang - 0.002 {
@@ -250,7 +277,24 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
             } else {
                 4.8
             };
+            let reach = reach + skill(zone).range_ft.clamp(-1., 1.5);
             let margin = gap - run;
+            // Track the closest pass, updating on every playable hop so
+            // a bobble keeps the exact time of the failed pickup.
+            if zone < attempts.len()
+                && bobble.is_none()
+                && (y <= 8.4 || wall_catch)
+                && margin <= reach + 12.
+                && (margin <= reach || attempts[zone].is_none_or(|a| margin < a.margin))
+            {
+                attempts[zone] = Some(Attempt {
+                    zone,
+                    reaction: read + offset,
+                    at: t + offset,
+                    run,
+                    margin,
+                });
+            }
             if margin > 2.15 && time < 0.26 {
                 continue;
             }
@@ -306,7 +350,7 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
         }
         let style = if wall_catch {
             "wall"
-        } else if stretch && air {
+        } else if stretch && (air || (zone < 4 && margin > 3.5 && y < 2.)) {
             "dive"
         } else if stretch {
             "slide"
@@ -336,6 +380,12 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
             style,
             air,
             path,
+            attempts: attempts
+                .into_iter()
+                .flatten()
+                // Don't send a second fielder into the same catch.
+                .filter(|a| a.zone != zone && pickup - a.at >= 0.16)
+                .collect(),
             throws: vec![],
             solo: false,
             cover_first: None,
@@ -354,6 +404,7 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
                     _ => 0.,
                 },
             arm: 111. + 18. * rng.unit(),
+            arm_bonus: skills.map(|s| s.arm_mph.clamp(-15., 15.) * 1.46667),
         };
     }
 }
@@ -364,12 +415,13 @@ pub fn resolve(
     d: &Delivery,
     def: &Team,
     cfg: &Settings,
+    side: usize,
     speed: f64,
     runners: [Option<f64>; 3],
     outs: u32,
     rng: &mut Rng,
 ) -> (&'static str, usize, Play) {
-    let mut p = intercept(d, def, cfg, rng);
+    let mut p = intercept(d, def, cfg, side, rng);
     p.first = touch(speed, 0, 1);
     if p.air {
         let call = if d.flight.as_ref().unwrap().angle < 22. {
@@ -434,7 +486,11 @@ pub fn resolve(
             } else {
                 0.5 * ramp + range / speed
             };
-            let gather = if p.style == "slide" { 0.97 } else { 0.29 };
+            let gather = match p.style {
+                "dive" => 1.33,
+                "slide" => 0.97,
+                _ => 0.29,
+            };
             let carry = p.pickup + gather + away * 0.022 + run;
             // Keep the sure unassisted out near the bag. A stretched or
             // ranging first baseman can feed the pitcher if that wins the race.
@@ -522,7 +578,7 @@ mod tests {
                 ..Default::default()
             };
             for seed in 1..=100 {
-                let p = intercept(&d, &league().teams[0], &Settings::default(), &mut Rng(seed));
+                let p = intercept(&d, &league().teams[0], &Settings::default(), 0, &mut Rng(seed));
                 assert_eq!(
                     p.zone, 4,
                     "spray {spray} depth {depth} seed {seed} at {}s",

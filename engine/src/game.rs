@@ -735,7 +735,7 @@ impl Game {
                     let (call, bases) = if cfg.live_defense && !f.homer {
                         let speeds = bases_before.map(|r| r.map(|v| team.bats[v.id].speed));
                         let (call, bases, mut play) = crate::fielding::resolve(
-                            &d, clubs[j], cfg, bat.speed, speeds, self.outs, rng,
+                            &d, clubs[j], cfg, j, bat.speed, speeds, self.outs, rng,
                         );
                         if infield_fly {
                             play.throws.clear();

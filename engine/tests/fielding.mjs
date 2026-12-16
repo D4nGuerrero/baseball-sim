@@ -1,6 +1,7 @@
 // node --experimental-strip-types engine/tests/fielding.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fieldSkills, lineupSkills } from '../../src/features/simulation/fieldSkills.ts';
 import { liveBall, liveFrame, fieldSummary } from '../../src/features/simulation/fielding.ts';
 import {
   defensePlays,
@@ -22,19 +23,80 @@ const {
 } = await WebAssembly.instantiate(
   readFileSync(new URL('../../src/features/simulation/diamond.wasm', import.meta.url)),
 );
-function game(settings) {
-  const data = new TextEncoder().encode(
-    JSON.stringify({ mode: 'game', settings: { ...settings, live_defense: true } }),
-  );
+function simulate(request) {
+  const data = new TextEncoder().encode(JSON.stringify(request));
   const ptr = wasm.reserve(data.length);
   new Uint8Array(wasm.memory.buffer, ptr, data.length).set(data);
   const size = wasm.simulate();
-  return JSON.parse(
-    new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.output(), size)),
-  );
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.output(), size)));
+}
+function game(settings, lab) {
+  return simulate({
+    mode: 'game',
+    settings: { ...settings, live_defense: true },
+    ...(lab && { steps: 1, inputs: [{ step: 1, family: 0, lab }] }),
+  });
 }
 
 const config = Object.freeze({ teams: [18, 3], seed: 2026 });
+{
+  const settings = { ...config, seed: 1 };
+  const teams = simulate({ mode: 'rosters' });
+  const lineup = simulate({ mode: 'game', settings, steps: 0 });
+  const lab = { side: 1, ev: 122, angle: -5, spray: 32, height: 0.9 / 0.3048 };
+  const ordinary = game(settings, lab).events[0];
+  const rizzo = teams[18].bats.find((b) => b.name === 'Anthony Rizzo');
+  fieldSkills[rizzo.id] = { reaction_ms: 75, speed_pct: 20, range_ft: 1 };
+  const field_skills = lineupSkills(teams, settings.teams, lineup);
+  delete fieldSkills[rizzo.id];
+  const better = game({ ...settings, field_skills }, lab).events[0];
+  assert.deepEqual(ordinary.pitch.flight, better.pitch.flight);
+  assert.equal(ordinary.result, 'Single');
+  assert.equal(better.result, 'Groundout');
+  const f = better.fielding;
+  assert(f.zone === 3 && !f.air && f.style === 'dive');
+  const p = liveFrame(f, f.pickup).players[0].pose;
+  assert(p.feet.every((foot) => foot.y > 0.5 && foot.distanceTo(p.hands[1]) > 5));
+  assert(p.hands[0].distanceTo(p.hands[1]) < 2);
+  assert(liveFrame(f, f.pickup + 0.25).players[0].pose.hip.y < p.hip.y);
+}
+// Lab: Devers, 122 mph, -5 degrees, early/late -34 (lefty pulls to +34).
+// Seed 4 misses at first. Include a clean hit past third and both middle
+// infielders, including a shortstop who must still take the throw at second.
+for (const [spray, zone] of [[34, 3], [-31, 0], [8, 2], [-8, 1]]) {
+  const lab = { side: 1, ev: 122, angle: -5, spray, height: 0.9 / 0.3048 };
+  const e = game({ ...config, seed: 4 }, lab).events[0];
+  const f = e.fielding;
+  const a = f.attempts.find((attempt) => attempt.zone === zone);
+  assert(a && a.reaction < a.at && a.at < f.pickup);
+  if (zone === 3) {
+    assert(f.bobble && f.zone === 6 && e.result === 'Single');
+    assert.equal(game({ ...config, seed: 1 }, lab).events[0].fielding.zone, 3);
+  }
+  if (zone === 0) assert(!f.bobble);
+  const pose = (t) => {
+    const players = liveFrame(f, t).players.filter((player) => player.zone === zone);
+    assert.equal(players.length, 1);
+    return players[0].pose;
+  };
+  const ready = pose(0);
+  assert.deepEqual(pose(a.reaction), ready);
+  const reach = pose(a.at);
+  const ball = liveBall(f, a.at);
+  const travel = reach.hip.clone().sub(ready.hip).setY(0).length();
+  assert(travel > 1 && travel <= a.run + 1e-6);
+  assert(pose(a.at - 0.1).hands[1].distanceTo(ball) < ready.hands[1].distanceTo(ball));
+  assert(reach.hands[1].y < 1.5 && reach.gloveClose === 0);
+  if (zone === 3) assert(reach.hands[1].distanceTo(ball) < 0.5);
+  assert(liveBall(f, a.at + 0.1).distanceTo(reach.hands[1]) > 8);
+  assert(pose(a.at + 0.9).hip.y > reach.hip.y);
+  if (zone === 1) {
+    const leg = f.throws[0];
+    assert.equal(leg.zone, zone);
+    assert(pose(leg.caught).hands[1].distanceTo(liveBall(f, leg.caught)) < 1e-6);
+  }
+  assert.deepEqual(pose(a.at), reach);
+}
 for (const situation of new Set(Object.values(situations).flat())) {
   const sample = findPreview(config, { situation }, game);
   assert(sample?.pitch, situation);

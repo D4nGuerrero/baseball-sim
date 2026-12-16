@@ -1,5 +1,6 @@
 import wasmUrl from './diamond.wasm?url';
-import type { Game, Request } from './types';
+import type { Game, Request, Team } from './types';
+import { fieldSkills, lineupSkills } from './fieldSkills';
 import { findPreview } from './preview';
 
 interface Engine {
@@ -16,6 +17,7 @@ async function load() {
   return instance.exports as unknown as Engine;
 }
 
+let rosters: Team[] | undefined;
 function run(engine: Engine, data: Exclude<Request, { mode: 'preview' }>) {
   // Hitting, pitch-by-pitch play, previews and fast-forward use the same
   // possession solver. The season and benchmark tabs keep the calibrated model.
@@ -29,6 +31,20 @@ function run(engine: Engine, data: Exclude<Request, { mode: 'preview' }>) {
           inputs: data.inputs,
         }
       : data;
+  if (data.mode === 'game' && Object.keys(fieldSkills).length) {
+    // Resolve the seeded starting nine (including reserves) exactly as the renderer does.
+    rosters ??= simulate(engine, { mode: 'rosters' });
+    const lineup = simulate(engine, { mode: 'game', settings: data.settings, steps: 0 });
+    return simulate(engine, {
+      ...request,
+      settings: { ...data.settings, live_defense: true,
+        field_skills: lineupSkills(rosters!, data.settings.teams, lineup) },
+    });
+  }
+  return simulate(engine, request);
+}
+
+function simulate(engine: Engine, request: { mode: string; [key: string]: unknown }) {
   const bytes = new TextEncoder().encode(JSON.stringify(request));
   const start = engine.reserve(bytes.length);
   new Uint8Array(engine.memory.buffer, start, bytes.length).set(bytes);
@@ -37,7 +53,7 @@ function run(engine: Engine, data: Exclude<Request, { mode: 'preview' }>) {
   const elapsed = performance.now() - startTime;
   const output = new Uint8Array(engine.memory.buffer, engine.output(), size);
   const result = JSON.parse(new TextDecoder().decode(output));
-  if (data.mode === 'season' || data.mode === 'benchmark') result.elapsed = elapsed;
+  if (request.mode === 'season' || request.mode === 'benchmark') result.elapsed = elapsed;
   return result;
 }
 

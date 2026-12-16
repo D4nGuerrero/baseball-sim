@@ -64,6 +64,15 @@ pub struct Pitch {
     pub dz: f64,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct FieldSkill {
+    pub reaction_ms: f64,
+    pub speed_pct: f64,
+    pub range_ft: f64,
+    pub arm_mph: f64,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -82,6 +91,7 @@ pub struct Settings {
     pub extras_runner: bool,
     pub shift: f64,
     pub live_defense: bool,
+    pub field_skills: [[FieldSkill; 7]; 2],
     pub tuning: Tuning,
 }
 
@@ -134,6 +144,7 @@ impl Default for Settings {
             extras_runner: true,
             shift: 0.,
             live_defense: false,
+            field_skills: Default::default(),
             tuning: Tuning::default(),
         }
     }
