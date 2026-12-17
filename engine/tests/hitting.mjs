@@ -1,3 +1,4 @@
+import { BatTrace } from '../../src/features/simulation/vr.ts';
 // node --experimental-strip-types engine/tests/hitting.mjs
 import assert from 'node:assert/strict';
 import {
@@ -137,6 +138,26 @@ for (let seed = 1; seed <= 125; seed++) {
   const input = (offset = 0, dy = 0) =>
     swingInput(1, p, { x: p.x, y: p.z + dy, offset }, left, batsLeft, motion);
   const cmd = input();
+  if (!swings) {
+    for (const rate of [1, .3]) {
+      for (const dy of [0, 2]) {
+        const trace = new BatTrace();
+        for (let i = -4; i <= 4; i++) {
+          const time = i / 72;
+          trace.record({ time, grip: v(p.x - 2, p.z + dy, -65 * time), axis: v(1,0,0) }, 1 / (72 * rate));
+        }
+        const vr = trace.resolve({step: 1, pitchRate: rate}, cmd.swing.release);
+        const result = go([vr]);
+        assert(!result.error, result.error);
+        const pitch = result.events[0].pitch;
+        assert.equal(!!pitch.impact, dy === 0);
+        if (dy && rate === 1) assert.equal(pitch.call, 'Swinging strike');
+        if (dy && rate === .3) assert.equal(pitch.call, p.call);
+        trace.record(null);
+        assert(!trace.resolve({step: 1}, cmd.swing.release).swing);
+      }
+    }
+  }
   const g = go([cmd]);
   swings++;
   if (g.error) {

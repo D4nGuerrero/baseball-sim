@@ -1,3 +1,4 @@
+import { createVR } from './vr';
 import { perimeter } from './stadiumMap.ts';
 import { leadPose, pickoffFrame } from './pickoff';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -278,6 +279,7 @@ export function createBroadcast(
   renderer.shadowMap.type = T.PCFShadowMap;
   const scene = new T.Scene();
   const lens = new T.PerspectiveCamera(30, 16 / 9, 0.3, 1100);
+  const vr = createVR(renderer, scene);
   const night = !!venue.night;
   const centerSky = scenery(
     scene,
@@ -331,7 +333,7 @@ export function createBroadcast(
         mount.children[0].visible = false;
         mount.add(shell.clone());
       }
-      renderer.render(scene, lens);
+      if (!vr.active) renderer.render(scene, lens);
     });
   }
   const generic = new T.Group();
@@ -362,7 +364,7 @@ export function createBroadcast(
   // Between pitches there is no game loop. Only refresh visible, idle poses,
   // reusing the last shadow map for their small movements.
   const idleTimer = window.setInterval(() => {
-    if (!idle || !visible || document.hidden || reducedMotion.matches) return;
+    if (vr.active || !idle || !visible || document.hidden || reducedMotion.matches) return;
     const now = performance.now();
     if (now - lastDraw < 90) return;
     fanClock.value = (now - start) / 1000;
@@ -375,9 +377,9 @@ export function createBroadcast(
   }, 100);
   const stadium =
     venue.venue === 'Globe Life Field'
-      ? loadGlobeLifeField(scene, generic, () => renderer.render(scene, lens))
+      ? loadGlobeLifeField(scene, generic, () => { if (!vr.active) renderer.render(scene, lens); })
       : undefined;
-  const model = baseball(scene, () => renderer.render(scene, lens));
+  const model = baseball(scene, () => { if (!vr.active) renderer.render(scene, lens); });
   const { ball } = model;
   const shadow = ballShadow(scene);
   const ballFocus = v(0, 2.5, 0);
@@ -416,7 +418,7 @@ export function createBroadcast(
     });
     return segment;
   });
-  const bat = createBat(scene, () => renderer.render(scene, lens));
+  const bat = createBat(scene, () => { if (!vr.active) renderer.render(scene, lens); });
   const actors = new Map<string, ReturnType<typeof players>>();
   const runners = new Map<number, ReturnType<typeof athlete>>();
   const defenders = new Map<Member, ReturnType<typeof athlete>>();
@@ -1616,9 +1618,14 @@ export function createBroadcast(
         model.edge.visible = true;
       }
     }
-    renderer.render(scene, lens);
+    if (vr.active) {
+      hitter.g.visible = bat.group.visible = false;
+      renderer.render(scene, vr.camera);
+    } else renderer.render(scene, lens);
   }
   return {
+    vr,
+    renderHeadset: () => renderer.render(scene, vr.camera),
     draw,
     focus: cameraFocus,
     players: world?.clubs.flatMap((club, i) => Array.from(club.members.values(), p => ({
@@ -1634,6 +1641,7 @@ export function createBroadcast(
     }),
     roster: () => status,
     dispose: () => {
+      vr.dispose();
       closed = true;
       window.clearInterval(idleTimer);
       observer.disconnect();

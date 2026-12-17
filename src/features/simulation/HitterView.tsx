@@ -1,3 +1,4 @@
+import { BatTrace, type Sample } from './vr';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Camera,
@@ -317,8 +318,10 @@ export default function HitterView({
     setDifficulty(level);
     remember(difficultyKey, level);
   }
+  const [vr, setVR] = useState(false);
+  const trace = useRef(new BatTrace());
   const pad = useGamepad(() => {
-    if (!pad.active) return;
+    if (vr || !pad.active) return;
     if (canSkip) stop();
     else if (!locked) game.done ? reset() : start();
     else if (directional && phase === 'pitch') swing();
@@ -333,7 +336,7 @@ export default function HitterView({
         inline: 'nearest',
       });
   }, [showingPlay]);
-  const usingPad = !directional && (turn ? !!turn.input.pad : pad.active);
+  const usingPad = !vr && !directional && (turn ? !!turn.input.pad : pad.active);
   const feedback = turn ? (turn.scored ? active : undefined) : latest;
   const replaySlider = useRef<HTMLInputElement>(null);
   const playedBar = useRef<HTMLSpanElement>(null);
@@ -502,12 +505,14 @@ export default function HitterView({
       pitchRate: speed,
       family: family === '' ? undefined : Number(family),
       pad: usingPad,
+      ...(vr && { directional: false }),
     };
+    trace.current = new BatTrace();
     simulate(input, (next) => {
       const check = next.events.at(-1);
       if (check?.pickoff && !noGL && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        setTurn({ before: game, next, input, broadcast, time: 0, pending: false, scored: true,
-          replay: false, show: broadcast ? program(check, next.done) : undefined });
+        setTurn({ before: game, next, input, broadcast: !vr && broadcast, time: 0, pending: false, scored: true,
+          replay: false, show: !vr && broadcast ? program(check, next.done) : undefined });
         setInPlay(true);
         commit(next, input);
         phaseSet('finish');
@@ -520,7 +525,7 @@ export default function HitterView({
       }
       setTurn({
         before: game,
-        broadcast,
+        broadcast: !vr && broadcast,
         next,
         input,
         stick: input.pad ? newSwing(speed) : undefined,
@@ -532,7 +537,7 @@ export default function HitterView({
           speed,
           batter.id,
         ),
-        time: broadcast && next.events.at(-1)?.changed ? -6.2 : 0,
+        time: !vr && broadcast && next.events.at(-1)?.changed ? -6.2 : 0,
         pending: false,
         scored: false,
         replay: false,
@@ -541,6 +546,7 @@ export default function HitterView({
     });
   }
   function swing() {
+    if (vr) return;
     const p = turn?.next.events.at(-1)?.pitch;
     if (
       !turn ||
@@ -771,9 +777,20 @@ export default function HitterView({
     const engine = renderer.current,
       c = hud.current?.getContext('2d');
     if (!engine || !c) return;
+    let lastIdlePose = -Infinity;
+    const engineVR = engine.vr;
     let id = 0;
     const inspect = turn?.inspection !== undefined;
-    function draw(now: number) {
+    function draw(now: number, pose?: Omit<Sample, 'time'> | null, trigger = false) {
+      if (trigger) {
+        if (canSkip) stop();
+        else if (!locked) game.done ? reset() : start();
+      }
+      // Reuse stadium poses between pitches while tracking head and bat every XR frame.
+      if (vr && !turn) {
+        if (now - lastIdlePose < 100) return engine!.renderHeadset();
+        lastIdlePose = now;
+      }
       // Do not skip the entire contact window on a slow device or while the
       // tab is suspended. Input is measured against the last displayed frame.
       const stamp = turn?.stamp;
@@ -811,6 +828,27 @@ export default function HitterView({
         } else if (turn.time < 0) {
           // Ignore hitter input during the bullpen call.
           turn.time += dt;
+        } else if (vr && !turn.scored && !turn.pending && !turn.input.swing) {
+          const end = plate + contactLimit(p);
+          const advanced = advancePitch(p, turn.time, dt, speed);
+          turn.time = Math.min(end, advanced);
+          if (turn.time >= release) {
+            const time = turn.time - plate + (advanced - turn.time) * speed / assistance(p.difficulty);
+            trace.current.record(pose ? {...pose, time} : null, dt);
+          }
+          if (turn.time >= end) {
+            const input = trace.current.resolve(turn.input, startPoint(southpaw, motion).toArray());
+            if (input.swing) {
+              turn.pending = true;
+              turn.input = input;
+              phaseSet('swing');
+              simulate(input, next => {
+                turn.next = next;
+                turn.pending = false;
+                turn.time = plate + (next.events.at(-1)?.pitch?.impact?.time ?? contactLimit(p!));
+              });
+            }
+          }
         } else if (turn.stick && !turn.scored && !turn.input.swing) {
           const stick = turn.stick;
           const end = plate + contactLimit(p);
@@ -894,7 +932,7 @@ export default function HitterView({
       if (turn?.scored)
         sound.frame(turn.next, event, t, inspect, show, next?.id);
       else sound.frame();
-      if (turn || !id)
+      if (vr || turn || !id)
         engine!.draw(
           side,
           southpaw,
@@ -918,6 +956,7 @@ export default function HitterView({
           (turn?.before ?? game).sides,
           turn?.scored && !turn.replay ? turn.next : undefined,
         );
+      if (vr) return;
       if (event?.pickoff || turn?.replay || (shot && shot.shot !== 'live'))
         c!.clearRect(0, 0, 1440, 810);
       else
@@ -963,12 +1002,17 @@ export default function HitterView({
           difficulty,
         );
     };
+    if (vr) {
+      engineVR.loop(draw);
+      return () => engineVR.loop(null);
+    }
     draw(performance.now());
     return () => {
       cancelAnimationFrame(id);
       redraw.current = () => {};
     };
   }, [
+    vr, phase,
     turn,
     sound,
     game,
@@ -1071,6 +1115,14 @@ export default function HitterView({
         data-replay={inspecting}
         aria-label="Hitter view"
       >
+        <div className="flex flex-wrap items-center gap-2 p-2 text-xs">
+          {(['right','left'] as const).map(hand => (
+            <Button key={hand} disabled={locked || noGL || vr} onClick={() => {
+              renderer.current?.vr.enter(hand, setVR).catch(error => setFailure(error.message));
+            }}>Enter VR · {hand} hand</Button>
+          ))}
+          <span>Face the pitcher · Trigger to pitch or skip · Stick click to recenter</span>
+        </div>
         <RailControls>
           {inspecting ? (
             <>
