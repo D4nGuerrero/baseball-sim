@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Swing Studio · Tracked hitter</title>
+<style>
+*{box-sizing:border-box}body{background:#090e15;color:#edf3fa;font:14px system-ui;margin:0}main{max-width:1400px;margin:auto;padding:18px}
+header,nav,.row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header{margin-bottom:16px}h1{font-size:20px;margin:0 auto 0 6px}a,output{color:#62e4bc}small,p{color:#abbcd0}small{font-size:12px;letter-spacing:.1em}
+section{display:grid;grid-template-columns:1fr 1fr;gap:12px}article,footer{border:1px solid #293748;background:#111b29;border-radius:12px;overflow:hidden;min-width:0}
+.row{padding:12px 16px;justify-content:space-between;min-height:64px}#stage,#track{display:block;width:100%;height:clamp(310px,54vh,660px);background:#0e1724}#stage canvas{display:block;width:100%;height:100%}
+button,select,input{font:inherit;color:inherit;background:#202d3e;border:1px solid #37485d;border-radius:7px;padding:8px;cursor:pointer}
+button:hover,select:hover{border-color:#62e4bc}#play{background:#62e4bc;color:#09201d;font-weight:700;min-width:76px}footer{margin-top:12px;padding:16px}#seek{width:100%;margin:16px 0;accent-color:#62e4bc;padding:0}#frame{width:75px}output{margin-left:auto;font-variant-numeric:tabular-nums}p{line-height:1.6}#events button{font-size:12px}#events button.active{border-color:#62e4bc;color:#62e4bc}
+@media(max-width:740px){section{grid-template-columns:1fr}#stage,#track{height:320px}main{padding:10px}}
+</style></head>
+<body><main>
+<header><a href="./swing.html">← Swing Studio</a><h1>Tracked hitter <small>RHB · TEST ONLY</small></h1><a href="./seager.html">Seager ↗</a></header>
+<p id="loading" role="status">Loading swing… If this stays visible, run <code>npm run dev</code> and open <code>/baseball-sim/engine/tests/tracked.html</code> on the Vite server.</p>
+<section>
+<article><div class="row"><strong>3D reconstruction</strong><button id="reset">Reset view</button></div><div id="stage"></div></article>
+<article><div class="row"><strong>Source track · 2D</strong><label><input id="trail" type="checkbox" checked> Barrel path</label></div><canvas id="track" aria-label="Original tracked joints and bat"></canvas></article>
+</section>
+<footer>
+<nav><button id="play">Play</button><button id="prev" aria-label="Previous frame">◀</button><button id="next" aria-label="Next frame">▶</button>
+<label>Frame <input id="frame" type="number" min="0" value="0"></label><span id="total"></span>
+<select id="rate" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="240">240 fps scenario</option></select>
+<output id="status"></output></nav>
+<input id="seek" type="range" min="0" step="1" value="0" aria-label="Swing frame">
+<nav id="events"></nav>
+</footer>
+<p>Drag to orbit · Scroll to zoom · Space to play · ← / → step one frame · Shift steps five<br>
+Depth is estimated from a single camera. Orange marks the rear side and blue marks the lead side. Frame 322 shows projected overlap. Contact and real-time speed are unknown.</p>
+</main><script type="module" src="./tracked.mjs"></script></body></html>
