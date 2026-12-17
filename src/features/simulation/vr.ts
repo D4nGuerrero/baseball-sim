@@ -1,4 +1,4 @@
-import { createPractice } from './vrPractice.ts';
+import { createPractice, gloveProxy } from './vrPractice.ts';
 import { box } from './homePlate.ts';
 import { vrMenu, type BatOptions, type Player, type VRMode } from './vrMenu.ts';
 import * as T from 'three';
@@ -79,7 +79,13 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   bat.visible = false;
   scene.add(bat);
   let practice: ReturnType<typeof createPractice> | undefined;
-  let practicing = false;
+  let practicing = false, mimic = false, phase = -400;
+  const glove = gloveProxy();
+  scene.add(glove);
+  function zone(crossed:boolean) {
+    if (practice) practice.zone.visible = active && (menu?.zone === 'Always' ||
+      menu?.zone === 'After contact or plate crossing' && crossed);
+  }
   let lastPoseTime = 0;
   let menu: ReturnType<typeof vrMenu> | undefined;
   let previous = 0, fps = 0, count = 0, since = 0;
@@ -107,7 +113,12 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   return {
     camera,
     get active() { return active; },
-    contact(hit?: import('./types').Impact) {
+    get mimic() { return active && mimic; },
+    get practiceSwing() {
+      return active && mimic && menu ? {left:menu.mode === 'left',height:menu.height,phase:phase/1000} : null;
+    },
+    contact(hit?: import('./types').Impact, crossed = false) {
+      if (!practicing) zone(crossed);
       if (!practicing) practice?.show(active && menu?.dev ? hit : undefined);
     },
     get graphics() { return active ? menu?.graphics : undefined; },
@@ -163,7 +174,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
       session.addEventListener('end', () => {
         active = bat.visible = xr.enabled = false;
         practice?.disable();
-        practicing = false;
+        practicing = mimic = glove.visible = false;
         menu?.reset('watch');
         xr.setAnimationLoop(null);
         renderer.shadowMap.enabled = true;
@@ -202,7 +213,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           }
         } else { since = count = 0; }
         // Reserve A/B for replay. X/Y on the left controller still toggle the menu.
-        const menuPads = options?.inspecting
+        const menuPads = options?.inspecting || mimic
           ? sources.flatMap(s => s.handedness === 'left' && s.gamepad ? [s.gamepad] : [])
           : pads;
         const consumed = menu.update(pads, head, fire, ready, frame.session, fps, options, menuPads);
@@ -211,6 +222,12 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           practice?.disable();
           practicing = menu.tee;
         }
+        if (mimic !== menu.mimic) {
+          mimic = menu.mimic;
+          phase = -400;
+          practice?.disable();
+        }
+        glove.visible = false;
         if (consumed) practice?.pause();
         const hand = menu.mode;
         const inspecting = !!options?.inspecting;
@@ -231,17 +248,20 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
               : new T.Vector3(sign * 2.35,0,menu.stance.z));
         }
         stickDown = click;
-        if ((inspecting || watching && menu.view === 'Free camera') && !consumed) {
-          const left = sources.find(s => s.handedness === 'left')?.gamepad;
-          const right = sources.find(s => s.handedness === 'right')?.gamepad;
-          const axis = (n = 0) => Math.abs(n) > .18 ? n : 0;
-          const direction = inspecting ? Number(!!right?.buttons[4]?.pressed) - Number(!!right?.buttons[5]?.pressed) : 0;
-          // One millisecond per tap, then continuous playback while held.
+        if ((inspecting || mimic) && !consumed) {
+          const pad = sources.find(s => s.handedness === 'right')?.gamepad;
+          const direction = Number(!!pad?.buttons[4]?.pressed) - Number(!!pad?.buttons[5]?.pressed);
           if (direction !== heldDirection) {
             heldDirection = direction;
             heldSince = now;
             scrub = direction;
           } else scrub = now - heldSince > 220 ? direction * dt * 40 : 0;
+          if (mimic) phase = fire ? -400 : T.MathUtils.clamp(phase + scrub*5,-400,0);
+        }
+        if ((inspecting || watching && menu.view === 'Free camera') && !consumed) {
+          const left = sources.find(s => s.handedness === 'left')?.gamepad;
+          const right = sources.find(s => s.handedness === 'right')?.gamepad;
+          const axis = (n = 0) => Math.abs(n) > .18 ? n : 0;
           const turn = axis(right?.axes[2]);
           if (Math.abs(turn) > .65 && !snap) {
             const rotation = (inspecting ? 1 : -1) * Math.sign(turn) * Math.PI / 6;
@@ -286,12 +306,24 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
         function track(pose: Omit<Sample,'time'> | null) {
           const elapsed = (now-lastPoseTime)/1000;
           lastPoseTime = now;
-          if (practicing) practice?.step(menu!.height,pose,elapsed,fire,menu!.dev);
+          if (practicing) {
+            practice?.step(menu!.height,mimic ? null : pose,elapsed,fire,menu!.dev);
+            zone(mimic ? phase === 0 : !!practice?.struck);
+          }
           callback!(now,pose,fire && !practicing);
         }
         const gripSpace = sources.find(s => s.handedness === hand)?.gripSpace;
         const pose = gripSpace && frame.getPose(gripSpace,space);
-        bat.visible = !!pose;
+        bat.visible = !!pose && !mimic;
+        if (mimic && pose) {
+          glove.visible = true;
+          glove.scale.x = hand === 'left' ? -1 : 1;
+          glove.position.copy(pose.transform.position).applyMatrix4(rig.matrixWorld);
+          glove.quaternion.copy(pose.transform.orientation).premultiply(rig.quaternion);
+          if (!consumed) track(null);
+          else renderer.render(scene,camera);
+          return;
+        }
         if (!pose) {
           if (consumed) return renderer.render(scene,camera);
           return track(null);

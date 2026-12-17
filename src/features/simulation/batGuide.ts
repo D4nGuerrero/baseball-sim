@@ -44,8 +44,12 @@ const template: Pitch = {
 // Aim is a desired location. The solved bat includes the hitter's actual
 // reach, tilt, handedness and any authored motion corrections.
 export function aimedBat(aim: Target, left: boolean, id?: number, phase = 0): Segment {
+  const { grip, axis } = aimedPose(aim,left,id,phase);
+  return { grip, axis };
+}
+export function aimedPose(aim: Target, left: boolean, id?: number, phase = 0) {
   const p = { ...template, aim: { x: aim.x, y: aim.y, tilt: aim.tilt, offset: 0 } };
-  const { grip, axis } = batterPose(
+  return batterPose(
     p,
     arrival(p) + phase,
     left,
@@ -53,8 +57,22 @@ export function aimedBat(aim: Target, left: boolean, id?: number, phase = 0): Se
     false,
     battingMotionFor(id),
   );
-  return { grip, axis };
 }
+// Stop the demonstration when the barrel touches the stationary ball.
+export function teeContactPhase(height: number, left: boolean, id?: number) {
+  const target = v(0,height,0);
+  let low = -.04, high = 0;
+  for (let i=0; i<12; i++) {
+    const phase = (low+high)/2;
+    const { grip, axis } = aimedPose({x:0,y:height},left,id,phase);
+    const delta = target.clone().sub(grip);
+    const along = clamp(delta.dot(axis),0,bat.cap);
+    if (delta.addScaledVector(axis,-along).length() <= .121 + batRadius(along)) high = phase;
+    else low = phase;
+  }
+  return high;
+}
+
 export function feedbackBat(p: Pitch, left: boolean, id?: number) {
   const hit = p.impact;
   if (hit?.grip) {

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { plateWidth } from './homePlate.ts';
 import { batRadius } from './batProfile.ts';
 import type { Impact } from './types';
 import type { Sample } from './vr';
@@ -54,10 +55,43 @@ export function teeContact(a: Pose, b: Pose, dt: number, point: T.Vector3): Cont
   }
 }
 
+// A closed batting glove follows the controller grip, independent of bat calibration.
+export function gloveProxy() {
+  const hand = new T.Group();
+  const white = new T.MeshLambertMaterial({color:0xf1f5ff});
+  const blue = new T.MeshLambertMaterial({color:0x2563b5});
+  const sphere = new T.SphereGeometry(1,10,7);
+  function part(x:number,y:number,z:number,w:number,h:number,d:number, material = white) {
+    const mesh = new T.Mesh(sphere,material);
+    mesh.position.set(x,y,z);
+    mesh.scale.set(w,h,d);
+    hand.add(mesh);
+    return mesh;
+  }
+  part(.04,0,0,.105,.15,.13);
+  part(.045,-.035,.14,.115,.13,.06,blue);
+  for (let i=0;i<4;i++) part(-.036,.103-i*.069,-.045,.085,.041,.089);
+  part(-.09,.065,.025,.044,.057,.123).rotation.x = -.55;
+  hand.visible = false;
+  return hand;
+}
+
 export function createPractice(scene: T.Scene) {
   const tee = new T.Group(), guides = new T.Group();
   tee.visible = guides.visible = false;
   scene.add(tee,guides);
+  const zone = new T.Group();
+  zone.name = 'VR strike zone';
+  zone.visible = false;
+  scene.add(zone);
+  const outline = new T.MeshBasicMaterial({color:0xeaffab,transparent:true,opacity:.76,depthWrite:false});
+  for (const sign of [-1,1]) {
+    const side = new T.Mesh(new T.BoxGeometry(.017,2,.017),outline);
+    side.position.set(sign*plateWidth/2,2.5,0);
+    const edge = new T.Mesh(new T.BoxGeometry(plateWidth,.017,.017),outline);
+    edge.position.set(0,2.5+sign,0);
+    zone.add(side,edge);
+  }
   const rubber = new T.MeshLambertMaterial({color:0x272b33});
   const base = new T.Mesh(new T.CylinderGeometry(.42,.5,.08,16),rubber);
   base.position.y = .04;
@@ -82,7 +116,11 @@ export function createPractice(scene: T.Scene) {
   texture.generateMipmaps = false;
   texture.minFilter = T.LinearFilter;
   const label = new T.Sprite(new T.SpriteMaterial({map:texture, toneMapped:false, depthWrite:false}));
-  label.scale.set(2.3,.575,1);
+  label.position.set(0,65,-300);
+  label.scale.set(138,34.5,1);
+  label.material.fog = false;
+  label.material.depthTest = false;
+  label.renderOrder = 9000;
   guides.add(label);
   let displayed: Contact | undefined;
   const elevation = (v:T.Vector3) => T.MathUtils.radToDeg(Math.atan2(v.y,Math.hypot(v.x,v.z))).toFixed(1)+'°';
@@ -96,8 +134,7 @@ export function createPractice(scene: T.Scene) {
     angle.position.fromArray(contact.point);
     axis.fromArray(contact.cap).sub(new T.Vector3().fromArray(contact.grip)).normalize();
     angle.quaternion.setFromUnitVectors(up,axis);
-    label.position.copy(angle.position);
-    label.position.y += .95;
+
     ctx.fillStyle = '#071825';
     ctx.fillRect(0,0,768,192);
     ctx.font = 'bold 44px sans-serif';
@@ -113,9 +150,11 @@ export function createPractice(scene: T.Scene) {
   }
   return {
     show,
+    zone,
+    get struck() { return !!hit; },
     pause() { previous = null; },
     disable() {
-      tee.visible = guides.visible = false;
+      tee.visible = guides.visible = zone.visible = false;
       previous = null;
       hit = undefined;
     },

@@ -1,3 +1,4 @@
+import { aimedPose, teeContactPhase } from './batGuide';
 import { managerEye } from './stadiumMap';
 import { createVR } from './vr';
 import { perimeter } from './stadiumMap.ts';
@@ -437,6 +438,7 @@ export function createBroadcast(
     return { pitcher, hitter, catcher, umpire };
   }
 
+  let teeKey = '', contactPhase = 0;
   function draw(
     side: number,
     left: boolean,
@@ -460,6 +462,15 @@ export function createBroadcast(
     committed?: Game,
     showFence = false,
   ) {
+    const demo = vr.practiceSwing;
+    if (demo) {
+      batsLeft = demo.left;
+      const key = [batterId,batsLeft,demo.height].join();
+      if (key !== teeKey) {
+        teeKey = key;
+        contactPhase = teeContactPhase(demo.height,batsLeft,batterId);
+      }
+    }
     if (vr.watching) {
       camera = vr.view;
       if (vr.lens) { hitting = true; hitterLens = vr.lens; }
@@ -577,7 +588,10 @@ export function createBroadcast(
       if (reducedMotion.matches) cheer.value.set(0, -10, 0);
     } else cheer.value.set(0, -10, 0);
     const t = p ? time - arrival(p) : event ? time : -3;
-    if (vr.active) vr.contact(p?.impact && (vr.inspecting || t >= p.impact.time) ? p.impact : undefined);
+    if (vr.active) vr.contact(
+      p?.impact && (vr.inspecting || t >= p.impact.time) ? p.impact : undefined,
+      !!p && t >= Math.min(0, p.impact?.time ?? 0),
+    );
     marker.visible = false;
     const solo = camera === 'Pitcher only' && !world;
     const benchTime = sequence?.benchAge ?? (p?.flight?.homer ? t - 0.35 : -1);
@@ -828,7 +842,9 @@ export function createBroadcast(
       : idle
         ? fanClock.value * 0.42
         : time;
-    const batter = hitterMotion(
+    const batter = demo ? {
+      ...aimedPose({x:0,y:demo.height}, demo.left, batterId, demo.phase + contactPhase), running:0,
+    } : hitterMotion(
       p,
       time,
       batsLeft,
@@ -909,7 +925,7 @@ export function createBroadcast(
     }
     umpire.g.visible = (camera !== 'Umpire' || !!orbit.maskView) && camera !== 'Catcher' && camera !== 'Behind plate';
     catcher.head.visible = camera !== 'Catcher' || !!orbit.maskView;
-    bat.pose(batter.grip, batter.axis, p ? p.difficulty : readyDifficulty);
+    bat.pose(batter.grip, batter.axis, demo ? undefined : p ? p.difficulty : readyDifficulty);
     hitter.head.visible = true;
     const cut =
       (camera === 'Broadcast' || camera === 'Pitcher side') &&
@@ -1635,7 +1651,10 @@ export function createBroadcast(
       }
     }
     if (vr.active) {
-      if (!vr.watching || vr.inspecting) hitter.g.visible = bat.group.visible = false;
+      if (demo) {
+        hitter.g.visible = bat.group.visible = true;
+        hitter.head.visible = hitter.head.position.distanceTo(vr.camera.getWorldPosition(v())) > .95;
+      } else if (!vr.watching || vr.inspecting) hitter.g.visible = bat.group.visible = false;
       else vr.align(framed.eye, framed.aim);
       renderer.render(scene, vr.camera);
     } else renderer.render(scene, lens);

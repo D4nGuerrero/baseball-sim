@@ -801,6 +801,7 @@ export default function HitterView({
       c = hud.current?.getContext('2d');
     if (!engine || !c) return;
     let lastIdlePose = -Infinity;
+    let lastDemoPhase: number | undefined;
     const autoAt = performance.now() + 1100;
     const engineVR = engine.vr;
     let id = 0;
@@ -813,7 +814,9 @@ export default function HitterView({
       }
       // Reuse stadium poses between pitches while tracking head and bat every XR frame.
       if (vr && !turn) {
-        if (now - lastIdlePose < 100) return engine!.renderHeadset();
+        const demoPhase = engineVR.practiceSwing?.phase;
+        if (demoPhase === lastDemoPhase && now - lastIdlePose < 100) return engine!.renderHeadset();
+        lastDemoPhase = demoPhase;
         lastIdlePose = now;
       }
       // Do not skip the entire contact window on a slow device or while the
