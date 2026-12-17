@@ -1,3 +1,4 @@
+import { createPractice } from './vrPractice.ts';
 import { box } from './homePlate.ts';
 import { vrMenu, type BatOptions, type Player, type VRMode } from './vrMenu.ts';
 import * as T from 'three';
@@ -77,6 +78,9 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
     new T.MeshLambertMaterial({color: 0xdca869}));
   bat.visible = false;
   scene.add(bat);
+  let practice: ReturnType<typeof createPractice> | undefined;
+  let practicing = false;
+  let lastPoseTime = 0;
   let menu: ReturnType<typeof vrMenu> | undefined;
   let previous = 0, fps = 0, count = 0, since = 0;
   let headYaw = 0, baseYaw = 0, snap = false;
@@ -102,6 +106,9 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   return {
     camera,
     get active() { return active; },
+    contact(hit?: import('./types').Impact) {
+      if (!practicing) practice?.show(active && menu?.dev ? hit : undefined);
+    },
     get graphics() { return active ? menu?.graphics : undefined; },
     get inspecting() { return active && !!options?.inspecting; },
     get scrub() { return scrub; },
@@ -138,6 +145,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
       options = settings;
     },
     async enter(side: VRMode, change: (on: boolean) => void, existing?: XRSession) {
+      practice ??= createPractice(scene);
       menu ??= vrMenu(rig, players);
       menu.reset(side);
       if (!navigator.xr) throw Error('Open over HTTPS in a WebXR headset browser.');
@@ -148,6 +156,8 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
       xr.setFramebufferScaleFactor(.68);
       session.addEventListener('end', () => {
         active = bat.visible = xr.enabled = false;
+        practice?.disable();
+        practicing = false;
         menu?.reset('watch');
         xr.setAnimationLoop(null);
         renderer.shadowMap.enabled = true;
@@ -186,6 +196,11 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           }
         } else { since = count = 0; }
         const consumed = menu.update(pads, head, fire, ready, frame.session, fps, options);
+        if (menu.tee !== practicing) {
+          practice?.disable();
+          practicing = menu.tee;
+        }
+        if (consumed) practice?.pause();
         const hand = menu.mode;
         const inspecting = !!options?.inspecting;
         const watching = inspecting || hand === 'watch';
@@ -249,18 +264,24 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           bat.visible = false;
           return callback(now,null,fire);
         }
+        function track(pose: Omit<Sample,'time'> | null) {
+          const elapsed = (now-lastPoseTime)/1000;
+          lastPoseTime = now;
+          if (practicing) practice?.step(menu!.height,pose,elapsed,fire,menu!.dev);
+          callback!(now,pose,fire && !practicing);
+        }
         const gripSpace = sources.find(s => s.handedness === hand)?.gripSpace;
         const pose = gripSpace && frame.getPose(gripSpace,space);
         bat.visible = !!pose;
         if (!pose) {
           if (consumed) return renderer.render(scene,camera);
-          return callback(now,null,fire);
+          return track(null);
         }
         const grip = bat.position.copy(menu.shift).applyQuaternion(quat.copy(pose.transform.orientation))
           .add(pose.transform.position).applyMatrix4(rig.matrixWorld);
         const axis = up.clone().applyQuaternion(bat.quaternion.copy(quat).multiply(menu.rotation).premultiply(rig.quaternion));
         if (consumed) return renderer.render(scene,camera);
-        callback(now, grip.length() < 9 ? {grip:grip.clone(),axis} : null, fire);
+        track(grip.length() < 9 ? {grip:grip.clone(),axis} : null);
       }));
     },
     dispose() { closed = true; xr.setAnimationLoop(null); void xr.getSession()?.end(); }

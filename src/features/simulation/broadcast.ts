@@ -576,6 +576,7 @@ export function createBroadcast(
       if (reducedMotion.matches) cheer.value.set(0, -10, 0);
     } else cheer.value.set(0, -10, 0);
     const t = p ? time - arrival(p) : event ? time : -3;
+    if (vr.active) vr.contact(p?.impact && (vr.inspecting || t >= p.impact.time) ? p.impact : undefined);
     marker.visible = false;
     const solo = camera === 'Pitcher only' && !world;
     const benchTime = sequence?.benchAge ?? (p?.flight?.homer ? t - 0.35 : -1);

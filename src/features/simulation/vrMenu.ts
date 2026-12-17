@@ -24,7 +24,7 @@ export type BatOptions = {
   setDifficulty: (level: Difficulty) => void;
 };
 const speeds = [.2,.3,.5,.75,1];
-type Page = 'Batting views' | 'Graphics' | 'Stance' | 'Manager' | 'Pitch speed' | 'Difficulty' | 'Game menu' | 'VR controls' | 'Camera' | 'Follow player' | 'Bat settings' | 'Spectator';
+type Page = 'Batting tee' | 'Batting views' | 'Graphics' | 'Stance' | 'Manager' | 'Pitch speed' | 'Difficulty' | 'Game menu' | 'VR controls' | 'Camera' | 'Follow player' | 'Bat settings' | 'Spectator';
 export type Player = {key:string; label:string};
 const fields = ['Right','Up','Forward','Pitch','Yaw','Roll'];
 const storage = 'underground.vrGrip';
@@ -51,6 +51,8 @@ export function vrMenu(rig: T.Group, players: Player[]) {
   let stance = 0, selected = 0, held = false, stick = false, key = '';
   let mode: VRMode = 'watch', seat = 0, auto = false, recenter = true;
   let lens: HitterLens | undefined;
+  let beforeTee: VRMode = 'watch';
+  let tee = false, dev = false, height = 2.5;
   let manager = 0, firstPerson = false;
   let page: Page = 'Game menu', view: Camera = 'Spectator', player = 0;
   const values = fields.map(() => 0);
@@ -72,6 +74,9 @@ export function vrMenu(rig: T.Group, players: Player[]) {
   function close() { panel.visible = false; recenter = true; }
   return {
     shift, rotation, graphics,
+    get tee() { return tee; },
+    get height() { return height; },
+    get dev() { return dev; },
     get lens() { return lens; },
     get view() { return view; },
     get manager() { return manager; },
@@ -85,6 +90,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
     get preview() { return panel.visible && page === 'Bat settings'; },
     reset(value: VRMode) {
       mode = value;
+      tee = dev = false;
       auto = panel.visible = held = stick = false;
       recenter = true;
       view = 'Spectator';
@@ -106,7 +112,9 @@ export function vrMenu(rig: T.Group, players: Player[]) {
       }
       if (!panel.visible) return toggle;
       const watch = mode === 'watch';
-      const rows: string[] = page === 'Graphics' ? ['Performance preset','Full detail',...features.map(k=>k+'    '+(graphics[k]?'On':'Off')),'Back']
+      const debugRow = 'Dev mode    '+(dev?'On':'Off');
+      const rows: string[] = page === 'Batting tee' ? ['Practice · Right','Practice · Left','Back']
+        : page === 'Graphics' ? ['Performance preset','Full detail',...features.map(k=>k+'    '+(graphics[k]?'On':'Off')),'Back']
         : page === 'Stance' ? [...stances.map(s=>s.name+' stance'),'Back']
         : page === 'Manager' ? ['Away dugout','Home dugout','Back']
         : page === 'Pitch speed' ? [...speeds.map(n => n+'×'), 'Back']
@@ -117,11 +125,12 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         : page === 'Follow player' ? [...players.map(p=>p.label),'Back']
         : page === 'Bat settings' ? [...fields.map((f,i)=>f+'    ‹  '+values[i]+(i<3?' cm':'°')+'  ›'),'Reset bat','Back']
         : page === 'VR controls' ? ['A / B / X / Y    Menu','Trigger    Pitch, skip or select','Stick click    Recenter','Left stick    Walk or fly','Right stick    Turn / rise in free camera','Grip    Fly faster','Swing the selected controller','Trigger to return']
-        : options?.inspecting ? ['Resume','Exit swing inspector','Graphics','VR controls','Exit VR']
+        : options?.inspecting ? ['Resume','Exit swing inspector','Graphics','VR controls',debugRow,'Exit VR']
+        : tee ? ['Resume','Tee height    ‹  '+Math.round(height*12)+' in  ›',debugRow,'Bat settings','Graphics','Switch hands','Exit tee practice','Exit VR']
         : ['Resume','VR controls', 'Auto-play    ' + (auto ? 'On' : 'Off'),
           ...(ready ? (watch ? ['Step up to bat · Right','Step up to bat · Left'] : ['Watch game']) : ['Change mode after pitch']),
           'Camera    ›    '+(watch ? lens ?? view : 'All views'), 'Bat settings',
-          'Graphics', 'Swing inspector',
+          'Graphics', 'Swing inspector', debugRow, ...(ready ? ['Batting tee'] : []),
           ...(!watch ? ['Stance    ›    '+stances[stance].name] : []),
           ...(watch && ['Umpire','Catcher','Follow player'].includes(view) ? ['First person    '+(firstPerson?'On':'Off')] : []),
           ...(!watch && ready && options ? ['Pitch speed    ›    '+options.speed+'×','Difficulty    ›    '+options.difficulty] : []),'Exit VR'];
@@ -134,10 +143,24 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         values[selected] = T.MathUtils.clamp(values[selected]+Math.sign(x)*(selected<3?1:5),-limit,limit);
         calibrate(true);
       }
+      if (!stick && x && !y && rows[selected].startsWith('Tee height'))
+        height = T.MathUtils.clamp(height + Math.sign(x)/12,1.5,3.5);
       stick = !!(x || y);
       if (fire && !toggle) {
         const row = rows[selected];
         if (page === 'VR controls' || row === 'Back') open(page === 'Batting views' || page === 'Manager' || page === 'Follow player' || page === 'Spectator' ? 'Camera' : 'Game menu');
+        else if (row === debugRow) dev = !dev;
+        else if (row === 'Batting tee') open('Batting tee');
+        else if (page === 'Batting tee') {
+          beforeTee = mode;
+          tee = true;
+          auto = false;
+          mode = selected === 0 ? 'right' : 'left';
+          close();
+        }
+        else if (row === 'Exit tee practice') { tee = false; mode = beforeTee; close(); }
+        else if (row === 'Switch hands') { mode = mode === 'left' ? 'right' : 'left'; close(); }
+        else if (row.startsWith('Tee height')) return true;
         else if (page === 'Graphics') {
           if (selected < 2) for (const name of features) graphics[name] = selected === 1;
           else {
@@ -210,7 +233,10 @@ export function vrMenu(rig: T.Group, players: Player[]) {
           c.fillText(line,62,138+i*74,650);
         });
         c.font = '25px sans-serif';
-        const hint = rows[selected] === 'Swing inspector' && !options?.inspect ? 'Available after a recorded swing'
+        const hint = rows[selected] === debugRow ? 'Cyan = bat angle     Orange = ball direction'
+          : rows[selected].startsWith('Tee height') ? '← → Adjust height by one inch'
+          : page === 'Batting tee' || tee && page === 'Game menu' ? 'Swing to hit · Trigger sets a fresh ball'
+          : rows[selected] === 'Swing inspector' && !options?.inspect ? 'Available after a recorded swing'
           : rows[selected] === 'Swing inspector' ? 'Right stick ← → time · Left stick move · Trigger exit'
           : page === 'Camera' && !watch ? 'Select to watch · Step up to bat to return'
           : rows[selected].startsWith('Camera') && (!ready && !watch || options?.inspecting) ? 'Finish the pitch or inspection first'
