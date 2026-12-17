@@ -94,7 +94,8 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   };
   let stickDown = false;
   let ready = true;
-  let scrub = 0, resetView = false;
+  let scrub = 0, resetView = false, heldDirection = 0, heldSince = 0;
+  const pivot = new T.Vector3();
   const cap = new T.Vector3();
   let options: BatOptions | undefined;
   const origin = new T.Vector3();
@@ -140,7 +141,12 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
     },
     get automatic() { return menu?.auto; },
     setReady(value: boolean, settings?: BatOptions) {
-      if (!!options?.inspecting !== !!settings?.inspecting) resetView = true;
+      if (!!options?.inspecting !== !!settings?.inspecting) {
+        resetView = true;
+        snap = false;
+        heldDirection = scrub = 0;
+        pivot.fromArray(settings?.pivot ?? [0,2.5,0]);
+      }
       ready = value;
       options = settings;
     },
@@ -195,7 +201,12 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
             count = 0;
           }
         } else { since = count = 0; }
-        const consumed = menu.update(pads, head, fire, ready, frame.session, fps, options);
+        // Reserve A/B for replay. X/Y on the left controller still toggle the menu.
+        const menuPads = options?.inspecting
+          ? sources.flatMap(s => s.handedness === 'left' && s.gamepad ? [s.gamepad] : [])
+          : pads;
+        const consumed = menu.update(pads, head, fire, ready, frame.session, fps, options, menuPads);
+        if (consumed) heldDirection = scrub = 0;
         if (menu.tee !== practicing) {
           practice?.disable();
           practicing = menu.tee;
@@ -216,7 +227,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           anchor.copy(head.position);
           if (!inspecting && (!watching || menu.view === 'Spectator' || menu.view === 'Free camera')) anchor.y = 0;
           origin.copy(anchor).multiplyScalar(-rig.scale.x).applyQuaternion(rig.quaternion);
-          offset.copy(inspecting ? new T.Vector3(0,3.3,4) : watching ? new T.Vector3(seat.x,seat.y,seat.z)
+          offset.copy(inspecting ? delta.set(0,.8,4).add(pivot) : watching ? new T.Vector3(seat.x,seat.y,seat.z)
               : new T.Vector3(sign * 2.35,0,menu.stance.z));
         }
         stickDown = click;
@@ -224,10 +235,18 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           const left = sources.find(s => s.handedness === 'left')?.gamepad;
           const right = sources.find(s => s.handedness === 'right')?.gamepad;
           const axis = (n = 0) => Math.abs(n) > .18 ? n : 0;
-          scrub = inspecting ? axis(right?.axes[2]) * dt * 40 : 0;
-          const turn = inspecting ? 0 : axis(right?.axes[2]);
+          const direction = inspecting ? Number(!!right?.buttons[4]?.pressed) - Number(!!right?.buttons[5]?.pressed) : 0;
+          // One millisecond per tap, then continuous playback while held.
+          if (direction !== heldDirection) {
+            heldDirection = direction;
+            heldSince = now;
+            scrub = direction;
+          } else scrub = now - heldSince > 220 ? direction * dt * 40 : 0;
+          const turn = axis(right?.axes[2]);
           if (Math.abs(turn) > .65 && !snap) {
-            baseYaw -= Math.sign(turn) * Math.PI / 6;
+            const rotation = (inspecting ? 1 : -1) * Math.sign(turn) * Math.PI / 6;
+            if (inspecting) offset.sub(pivot).applyAxisAngle(up,rotation).add(pivot);
+            baseYaw += rotation;
             rig.rotation.y = headYaw + baseYaw;
             origin.copy(anchor).multiplyScalar(-rig.scale.x).applyQuaternion(rig.quaternion);
           }

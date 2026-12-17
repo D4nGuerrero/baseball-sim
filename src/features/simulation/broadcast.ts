@@ -205,6 +205,7 @@ function dispose(root: T.Object3D) {
   const materials = new Set<T.Material>(),
     geometries = new Set<T.BufferGeometry>();
   root.traverse((o) => {
+    if (o instanceof T.Sprite) materials.add(o.material);
     if (o instanceof T.Mesh || o instanceof T.Line) {
       if (o instanceof T.InstancedMesh) o.dispose();
       geometries.add(o.geometry);

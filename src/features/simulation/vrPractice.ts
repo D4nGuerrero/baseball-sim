@@ -4,7 +4,7 @@ import type { Impact } from './types';
 import type { Sample } from './vr';
 
 type Pose = Omit<Sample,'time'>;
-type Contact = Pick<Impact,'grip'|'cap'|'point'|'velocity'>;
+type Contact = Pick<Impact,'grip'|'cap'|'point'|'velocity'|'bat_mph'>;
 const radius = .121;
 const length = 2.47;
 
@@ -38,6 +38,7 @@ export function teeContact(a: Pose, b: Pose, dt: number, point: T.Vector3): Cont
     gap(high);
     normal.normalize();
     const speed = travel.addScaledVector(rotation,d).divideScalar(dt);
+    const bat_mph = speed.length()/1.46667;
     const closing = speed.dot(normal);
     if (closing <= 0) return;
     // Stationary, spin-free case of the effective mass and friction in contact.rs.
@@ -48,7 +49,7 @@ export function teeContact(a: Pose, b: Pose, dt: number, point: T.Vector3): Cont
       .addScaledVector(tangent,Math.min(.16,.23*impulse/Math.max(1e-9,tangent.length())));
     const mph = velocity.length()/1.46667;
     if (mph>106) velocity.multiplyScalar((106+16.9*Math.tanh((mph-106)/16.9))/mph);
-    return {grip:grip.toArray(), cap:grip.addScaledVector(axis,length).toArray(),
+    return {bat_mph, grip:grip.toArray(), cap:grip.addScaledVector(axis,length).toArray(),
       point:point.toArray(),velocity:velocity.toArray()};
   }
 }
@@ -72,16 +73,41 @@ export function createPractice(scene: T.Scene) {
     return mesh;
   }
   const angle = line(0x00eaff,18), exit = line(0xffa326,40);
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.generateMipmaps = false;
+  texture.minFilter = T.LinearFilter;
+  const label = new T.Sprite(new T.SpriteMaterial({map:texture, toneMapped:false, depthWrite:false}));
+  label.scale.set(2.3,.575,1);
+  guides.add(label);
+  let displayed: Contact | undefined;
+  const elevation = (v:T.Vector3) => T.MathUtils.radToDeg(Math.atan2(v.y,Math.hypot(v.x,v.z))).toFixed(1)+'°';
   const axis = new T.Vector3(), velocity = new T.Vector3();
   let previous: Pose | null = null, hit: Contact | undefined;
   let height = 0;
   function show(contact?: Contact) {
     guides.visible = !!contact;
-    if (!contact) return;
+    if (!contact || displayed === contact) return;
+    displayed = contact;
     angle.position.fromArray(contact.point);
     axis.fromArray(contact.cap).sub(new T.Vector3().fromArray(contact.grip)).normalize();
     angle.quaternion.setFromUnitVectors(up,axis);
-    axis.fromArray(contact.velocity).normalize();
+    label.position.copy(angle.position);
+    label.position.y += .95;
+    ctx.fillStyle = '#071825';
+    ctx.fillRect(0,0,768,192);
+    ctx.font = 'bold 44px sans-serif';
+    ctx.fillStyle = '#00eaff';
+    ctx.fillText('Bat angle '+elevation(axis)+'    Swing '+contact.bat_mph.toFixed(1)+' mph',22,70,724);
+    axis.fromArray(contact.velocity);
+    ctx.fillStyle = '#ffa326';
+    ctx.fillText('Launch '+elevation(axis)+'    EV '+(axis.length()/1.46667).toFixed(1)+' mph',22,149,724);
+    texture.needsUpdate = true;
+    axis.normalize();
     exit.position.copy(angle.position).addScaledVector(axis,20);
     exit.quaternion.setFromUnitVectors(up,axis);
   }

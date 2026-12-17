@@ -1046,6 +1046,7 @@ export default function HitterView({
       engineVR.setReady(!locked, {
         speed, difficulty, setSpeed, setDifficulty: selectDifficulty,
         inspecting: inspect,
+        pivot: active?.pitch?.impact?.point,
         inspectionLabel: () => {
           const hit = active?.pitch?.impact;
           const ms = Math.round(turn?.inspection ?? 0);

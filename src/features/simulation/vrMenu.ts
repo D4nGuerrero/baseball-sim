@@ -18,6 +18,7 @@ import { difficulties, type Difficulty } from './difficulty.ts';
 export type BatOptions = {
   inspect?: () => void;
   inspecting?: boolean;
+  pivot?: [number,number,number];
   inspectionLabel?: () => string;
   speed: number; difficulty: Difficulty;
   setSpeed: (speed: number) => void;
@@ -98,8 +99,8 @@ export function vrMenu(rig: T.Group, players: Player[]) {
       selected = stance = seat = 0;
     },
     centered() { const value = recenter; recenter = false; return value; },
-    update(pads: Gamepad[], head: XRRigidTransform, fire: boolean, ready: boolean, session: XRSession, fps: number, options?: BatOptions) {
-      const button = pads.some(p => p.buttons[5]?.pressed || p.buttons[4]?.pressed);
+    update(pads: Gamepad[], head: XRRigidTransform, fire: boolean, ready: boolean, session: XRSession, fps: number, options?: BatOptions, menuPads = pads) {
+      const button = menuPads.some(p => p.buttons[5]?.pressed || p.buttons[4]?.pressed);
       const toggle = button && !held;
       held = button;
       if (toggle) {
@@ -124,7 +125,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         : page === 'Spectator' ? [...seats.map(s=>s.name),'Back']
         : page === 'Follow player' ? [...players.map(p=>p.label),'Back']
         : page === 'Bat settings' ? [...fields.map((f,i)=>f+'    ‹  '+values[i]+(i<3?' cm':'°')+'  ›'),'Reset bat','Back']
-        : page === 'VR controls' ? ['A / B / X / Y    Menu','Trigger    Pitch, skip or select','Stick click    Recenter','Left stick    Walk or fly','Right stick    Turn / rise in free camera','Grip    Fly faster','Swing the selected controller','Trigger to return']
+        : page === 'VR controls' ? [options?.inspecting ? 'X / Y    Menu · A forward · B back' : 'A / B / X / Y    Menu',options?.inspecting ? 'Trigger    Exit inspector or select' : 'Trigger    Pitch, skip or select','Stick click    Recenter','Left stick    Walk or fly',options?.inspecting ? 'Right stick    Orbit / height' : 'Right stick    Turn / rise in free camera','Grip    Fly faster','Swing the selected controller','Trigger to return']
         : options?.inspecting ? ['Resume','Exit swing inspector','Graphics','VR controls',debugRow,'Exit VR']
         : tee ? ['Resume','Tee height    ‹  '+Math.round(height*12)+' in  ›',debugRow,'Bat settings','Graphics','Switch hands','Exit tee practice','Exit VR']
         : ['Resume','VR controls', 'Auto-play    ' + (auto ? 'On' : 'Off'),
@@ -220,8 +221,8 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         if (page === 'Game menu' && options?.inspecting) {
           c.font = '28px sans-serif';
           c.fillText(options.inspectionLabel?.() ?? '',48,532,680);
-          c.fillText('Right stick ← →   Scrub time',48,588);
-          c.fillText('Left stick   Move     Right stick ↑ ↓   Height',48,644);
+          c.fillText('A   Forward     B   Back     X / Y   Menu',48,588);
+          c.fillText('Left stick   Move     Right stick   Orbit / height',48,644);
         }
         c.font = '25px sans-serif';
         c.fillText((selected+1)+' / '+rows.length+'     '+fps+' FPS',510,65);
@@ -237,11 +238,11 @@ export function vrMenu(rig: T.Group, players: Player[]) {
           : rows[selected].startsWith('Tee height') ? '← → Adjust height by one inch'
           : page === 'Batting tee' || tee && page === 'Game menu' ? 'Swing to hit · Trigger sets a fresh ball'
           : rows[selected] === 'Swing inspector' && !options?.inspect ? 'Available after a recorded swing'
-          : rows[selected] === 'Swing inspector' ? 'Right stick ← → time · Left stick move · Trigger exit'
+          : rows[selected] === 'Swing inspector' ? 'A forward · B back · Right stick orbits · X / Y menu'
           : page === 'Camera' && !watch ? 'Select to watch · Step up to bat to return'
           : rows[selected].startsWith('Camera') && (!ready && !watch || options?.inspecting) ? 'Finish the pitch or inspection first'
           : page === 'Graphics' ? 'Trigger toggles · B closes and saves'
-          : page === 'Bat settings' ? '↑ ↓ Choose     ← → Adjust     B Close & save' : '↑ ↓ Move      Trigger Select      B Close';
+          : page === 'Bat settings' ? '↑ ↓ Choose     ← → Adjust     B Close & save' : options?.inspecting ? '↑ ↓ Move      Trigger Select      X / Y Close' : '↑ ↓ Move      Trigger Select      B Close';
         c.fillText(hint,48,732);
         map.needsUpdate = true;
       }

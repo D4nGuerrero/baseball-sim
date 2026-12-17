@@ -4,7 +4,8 @@ import { createPractice, teeContact } from '../../src/features/simulation/vrPrac
 import { createVR } from '../../src/features/simulation/vr.ts';
 import { box } from '../../src/features/simulation/homePlate.ts';
 
-globalThis.document = { createElement: () => ({getContext: () => ({fillText(){}, fillRect(){}})}) };
+const labels = [];
+globalThis.document = { createElement: () => ({getContext: () => ({fillText(text){labels.push(text)}, fillRect(){}})}) };
 Object.defineProperty(navigator, 'xr', {value:{}});
 let tick, now = 0;
 const xr = {
@@ -111,14 +112,37 @@ assert(inspecting);
 vr.setReady(false, {inspecting:true});
 step();
 assert(vr.inspecting);
-session.inputSources[1].gamepad = {buttons:[],axes:[0,0,-1,0]};
-step();
-assert(vr.scrub < 0);
-session.inputSources[1].gamepad.axes[2] = 1;
-step();
-assert(vr.scrub > 0);
-session.inputSources[1].gamepad.axes[2] = 0;
+const right = {buttons:Array.from({length:6},()=>({pressed:false})),axes:[0,0,0,0]};
+session.inputSources[1].gamepad = right;
+for (const dir of [1,-1]) {
+  for(let i=0;i<3;i++) {
+    right.axes[2] = dir;
+    step();
+    assert.equal(vr.scrub,0);
+    right.axes[2] = 0;
+    step();
+  }
+  if (dir === 1) assert(Math.abs(eye().x-4)<1e-6 && Math.abs(eye().z)<1e-6);
+}
 assert(Math.abs(eye().z-4)<1e-6);
+for (const i of [4,5]) {
+  const direction = i === 4 ? 1 : -1;
+  right.buttons[i].pressed=true;
+  step();
+  assert.equal(vr.scrub,direction);
+  assert(!panel.visible);
+  step();
+  assert.equal(vr.scrub,0);
+  for(let j=0;j<18;j++) step();
+  assert.equal(Math.sign(vr.scrub),direction);
+  right.buttons[i].pressed=false;
+  step();
+  assert.equal(vr.scrub,0);
+}
+press(5);
+assert(panel.visible);
+press(5);
+assert(!panel.visible);
 const bat = vr.camera.parent.parent.children.find(node=>node.isMesh);
 vr.review({frames:[[[0,2,0],[2.47,2,0]],[[0,3,0],[2.47,3,0]]]},0);
 assert(bat.visible && bat.position.y === 2.5);
@@ -154,6 +178,8 @@ const ball = tee.children.at(-1);
 practice.step(2.5,swing(2),1/18,false,true);
 practice.step(2.5,swing(-2),1/18,false,true);
 assert(ball.position.z < 0 && guides.visible);
+assert(labels.at(-2).includes('Bat angle 0.0°') && labels.at(-2).includes('Swing 49.1 mph'));
+assert(labels.at(-1).includes('Launch 0.0°') && labels.at(-1).includes('EV 60.3 mph'));
 assert(guides.children[0].position.equals(target));
 assert(guides.children[1].position.z < -19);
 practice.step(2.5,null,1/18,true,true);
