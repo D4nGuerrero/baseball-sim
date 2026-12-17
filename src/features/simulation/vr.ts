@@ -1,3 +1,5 @@
+import { box } from './homePlate.ts';
+import { vrMenu, type VRMode } from './vrMenu.ts';
 import * as T from 'three';
 import { batProfile } from './batProfile.ts';
 import { assistance } from './difficulty.ts';
@@ -59,8 +61,12 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
     new T.MeshLambertMaterial({color: 0xdca869}));
   bat.visible = false;
   scene.add(bat);
-  let center = true;
-  let hand: XRHandedness = 'right';
+  let menu: ReturnType<typeof vrMenu> | undefined;
+  let previous = 0;
+  let stickDown = false;
+  let ready = true;
+  const origin = new T.Vector3();
+  const offset = new T.Vector3();
   let active = false;
   let closed = false;
   let pressed = false;
@@ -68,16 +74,21 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
   return {
     camera,
     get active() { return active; },
-    async enter(side: XRHandedness, change: (on: boolean) => void) {
-      hand = side;
+    get watching() { return active && menu?.mode === 'watch'; },
+    get automatic() { return menu?.auto; },
+    setReady(value: boolean) { ready = value; },
+    async enter(side: VRMode, change: (on: boolean) => void, existing?: XRSession) {
+      menu ??= vrMenu(rig);
+      menu.reset(side);
       if (!navigator.xr) throw Error('Open over HTTPS in a WebXR headset browser.');
-      const session = await navigator.xr.requestSession('immersive-vr', {requiredFeatures:['local-floor']});
+      const session = existing ?? await navigator.xr.requestSession('immersive-vr', {requiredFeatures:['local-floor']});
       if (closed) return session.end();
       xr.enabled = true;
       xr.setReferenceSpaceType('local-floor');
       xr.setFramebufferScaleFactor(.75);
       session.addEventListener('end', () => {
         active = bat.visible = xr.enabled = false;
+        menu?.reset('watch');
         xr.setAnimationLoop(null);
         renderer.shadowMap.enabled = true;
         if (!closed) change(false);
@@ -86,7 +97,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
         await xr.setSession(session);
         xr.setFoveation(.8);
         renderer.shadowMap.enabled = false;
-        active = center = true;
+        active = true;
         pressed = true;
         change(true);
       } catch (error) { await session.end(); throw error; }
@@ -100,15 +111,51 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
         const fire = !!trigger && !pressed;
         pressed = !!trigger;
 
-        if (center || sources.some(s => s.gamepad?.buttons[3]?.pressed)) {
-          const head = frame.getViewerPose(space)?.transform;
-          if (!head) return;
+        const head = frame.getViewerPose(space)?.transform;
+        if (!head || !menu) return;
+        const dt = Math.min(.05, (now - previous) / 1000);
+        previous = now;
+        const pads = sources.flatMap(s => s.gamepad ? [s.gamepad] : []);
+        const consumed = menu.update(pads, head, fire, ready, frame.session);
+        const hand = menu.mode;
+        const watching = hand === 'watch';
+        const click = pads.some(p => p.buttons[3]?.pressed);
+        const sign = hand === 'left' ? 1 : -1;
+        const seat = menu.seat;
+        if (menu.centered() || (click && !stickDown && !menu.open)) {
           const forward = new T.Vector3(0,0,-1).applyQuaternion(new T.Quaternion().copy(head.orientation));
-          rig.rotation.y = Math.atan2(forward.x, -forward.z);
-          rig.position.set(head.position.x,0,head.position.z).multiplyScalar(-rig.scale.x)
-            .applyQuaternion(rig.quaternion).add(new T.Vector3(hand === 'left' ? 2.35 : -2.35,0,1.45));
-          rig.updateMatrixWorld();
-          center = false;
+          rig.rotation.y = Math.atan2(forward.x, -forward.z) +
+            (watching ? Math.atan2(seat.x, seat.z + 30) : 0);
+          origin.set(head.position.x,0,head.position.z).multiplyScalar(-rig.scale.x)
+            .applyQuaternion(rig.quaternion);
+          offset.copy(watching ? new T.Vector3(seat.x,seat.y,seat.z)
+              : new T.Vector3(sign * 2.35,0,menu.stance.z));
+        }
+        stickDown = click;
+        if (!watching && !consumed) {
+          const axes = sources.find(s => s.handedness === 'left')?.gamepad?.axes;
+          const move = (n = 0) => Math.abs(n) > .18 ? n * dt * 3 : 0;
+          offset.x += move(axes?.[2]);
+          offset.z += move(axes?.[3]);
+          offset.x = sign * T.MathUtils.clamp(sign * offset.x, box.inside, box.inside + box.width);
+          offset.z = T.MathUtils.clamp(offset.z, box.front, box.back);
+        }
+        rig.position.copy(offset).add(origin);
+        if (!watching) {
+          const eye = new T.Vector3().copy(head.position).multiplyScalar(rig.scale.x)
+            .applyQuaternion(rig.quaternion).add(rig.position);
+          rig.position.x += sign * T.MathUtils.clamp(sign * eye.x, box.inside, box.inside + box.width) - eye.x;
+          rig.position.z += T.MathUtils.clamp(eye.z, box.front, box.back) - eye.z;
+        }
+        rig.updateMatrixWorld();
+        if (consumed) {
+          bat.visible = false;
+          renderer.render(scene,camera);
+          return;
+        }
+        if (watching) {
+          bat.visible = false;
+          return callback(now,null,fire);
         }
         const gripSpace = sources.find(s => s.handedness === hand)?.gripSpace;
         const pose = gripSpace && frame.getPose(gripSpace,space);

@@ -1,3 +1,4 @@
+import { useVRSupport } from './useVRSupport';
 import { StadiumWorld } from './world';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -574,6 +575,8 @@ export default function UndergroundBaseball() {
   >({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
+  const vrSupported = useVRSupport();
+  const [session, setSession] = useState<XRSession>();
   const [live, setLive] = useState(false);
   const [setup, setSetup] = useState(false);
   const [games, setGames] = useState(1000);
@@ -1137,6 +1140,7 @@ export default function UndergroundBaseball() {
             <TabsContent value="hitter">
               {!setup && !busy && (
                 <HitterView
+                  vrSupported={vrSupported}
                   broadcast={broadcast}
                   sound={sound}
                   game={game}
@@ -1163,6 +1167,12 @@ export default function UndergroundBaseball() {
                 >
                   <Gamepad2 size={17} /> Step up to bat
                 </Button>
+                {vrSupported && <Button disabled={busy || !!clip || live || !!session}
+                  onClick={async () => {
+                    try {
+                      setSession(await navigator.xr!.requestSession('immersive-vr', {requiredFeatures:['local-floor']}));
+                    } catch (error) { setError(String(error)); }
+                  }}>Enter VR · Watch game · B / Y for menu</Button>}
                 {!display.expanded && pitchButton}
                 <label className="relative inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold focus-within:ring-2 focus-within:ring-emerald-500 has-[:disabled]:opacity-40 dark:border-slate-700">
                   <FastForward size={16} /> Fast-forward{' '}
@@ -1306,7 +1316,13 @@ export default function UndergroundBaseball() {
                 </>
               )}
               <div className="sim-game-scene grid items-start gap-3 lg:grid-cols-[2.05fr_1fr]">
-                <PitchScene
+                {session ? <HitterView
+                  session={session} onExit={() => setSession(undefined)}
+                  vrSupported={vrSupported} broadcast={false} sound={sound}
+                  game={game} clubs={clubs} venue={venue} settings={settings}
+                  inputs={inputs.current} commit={commit}
+                  reset={() => restart({ ...settings, seed: freshSeed(settings.seed) })}
+                /> : <PitchScene
                   showFence={testing && showFence && (!clip || !!clip.preview)}
                   auto={live}
                   now={playback.now}
@@ -1343,7 +1359,7 @@ export default function UndergroundBaseball() {
                         replay: true,
                       });
                   }}
-                />
+                />}
                 <Feed game={game} clubs={clubs} />
               </div>
               <Tracking game={game} park={venue} />

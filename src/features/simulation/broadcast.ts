@@ -1619,7 +1619,7 @@ export function createBroadcast(
       }
     }
     if (vr.active) {
-      hitter.g.visible = bat.group.visible = false;
+      if (!vr.watching) hitter.g.visible = bat.group.visible = false;
       renderer.render(scene, vr.camera);
     } else renderer.render(scene, lens);
   }

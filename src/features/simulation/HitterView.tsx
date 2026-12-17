@@ -1,3 +1,4 @@
+import { decideSwing } from './autoBat';
 import { BatTrace, type Sample } from './vr';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -155,6 +156,9 @@ interface Turn {
   sample?: boolean;
 }
 interface Props {
+  vrSupported: boolean;
+  session?: XRSession;
+  onExit?: () => void;
   broadcast: boolean;
   sound: import('./stadiumSound').StadiumSound;
   game: Game;
@@ -253,6 +257,7 @@ function Feedback({
 }
 
 export default function HitterView({
+  vrSupported, session, onExit,
   sound,
   broadcast,
   game,
@@ -375,11 +380,19 @@ export default function HitterView({
     const engine = createBroadcast(field.current!, venue, [away, home], new StadiumWorld([away, home]));
     renderer.current = engine;
     setNoGL(!engine);
+    if (session) queueMicrotask(() => {
+      if (renderer.current !== engine) return;
+      if (!engine) { void session.end(); onExit?.(); return; }
+      engine.vr.enter('watch', on => {
+        setVR(on);
+        if (!on) onExit?.();
+      }, session).catch(() => onExit?.());
+    });
     return () => {
       engine?.dispose();
       renderer.current = null;
     };
-  }, [venue, away, home]);
+  }, [venue, away, home, session]);
 
   // Keep preparation private until the pitch actually crosses the plate. A
   // take and a swing re-run the same seed and all prior controlled steps.
@@ -498,7 +511,8 @@ export default function HitterView({
     hud.current?.focus({ preventScroll: true });
     phaseSet('loading');
     setFailure('');
-    const input: BatInput = {
+    const watching = renderer.current?.vr.watching;
+    let input: BatInput = watching ? {step: game.steps + 1, pitchRate: 1} : {
       step: game.steps + 1,
       difficulty,
       directional,
@@ -508,7 +522,15 @@ export default function HitterView({
       ...(vr && { directional: false }),
     };
     trace.current = new BatTrace();
-    simulate(input, (next) => {
+    if (watching) {
+      simulate(input, probe => {
+        const event = probe.events.at(-1);
+        if (!event?.pitch) return prepared(probe);
+        input = {...decideSwing(clubs, game, event, settings.seed), pitchRate: 1};
+        simulate(input, prepared);
+      });
+    } else simulate(input, prepared);
+    function prepared(next: Game) {
       const check = next.events.at(-1);
       if (check?.pickoff && !noGL && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         setTurn({ before: game, next, input, broadcast: !vr && broadcast, time: 0, pending: false, scored: true,
@@ -543,7 +565,7 @@ export default function HitterView({
         replay: false,
       });
       phaseSet('pitch');
-    });
+    }
   }
   function swing() {
     if (vr) return;
@@ -778,10 +800,12 @@ export default function HitterView({
       c = hud.current?.getContext('2d');
     if (!engine || !c) return;
     let lastIdlePose = -Infinity;
+    const autoAt = performance.now() + 1100;
     const engineVR = engine.vr;
     let id = 0;
     const inspect = turn?.inspection !== undefined;
     function draw(now: number, pose?: Omit<Sample, 'time'> | null, trigger = false) {
+      if (vr && engineVR.automatic && !locked && !game.done && !failure && now >= autoAt && !trigger) start();
       if (trigger) {
         if (canSkip) stop();
         else if (!locked) game.done ? reset() : start();
@@ -828,7 +852,7 @@ export default function HitterView({
         } else if (turn.time < 0) {
           // Ignore hitter input during the bullpen call.
           turn.time += dt;
-        } else if (vr && !turn.scored && !turn.pending && !turn.input.swing) {
+        } else if (vr && !engineVR.watching && !turn.scored && !turn.pending && !turn.input.swing) {
           const end = plate + contactLimit(p);
           const advanced = advancePitch(p, turn.time, dt, speed);
           turn.time = Math.min(end, advanced);
@@ -882,7 +906,7 @@ export default function HitterView({
             });
           }
         } else if (!turn.pending && !(turn.stick && !turn.scored))
-          turn.time = advancePitch(p, turn.time, dt, speed);
+          turn.time = advancePitch(p, turn.time, dt, turn.input.pitchRate ?? speed);
         if (turn.stick && !turn.scored && (!turn.input.swing || turn.pending)) {
           p = { ...p, aim: turn.stick.aim };
           event = { ...event!, pitch: p };
@@ -944,7 +968,7 @@ export default function HitterView({
           turn?.replay && freeCamera ? controls.orbit
             : maskView && hitterLens === 'Catcher' ? { ...initialOrbit, maskView } : undefined,
           (turn?.before ?? game).bases,
-          event?.pickoff ? false : turn?.replay ? (freeCamera ? 'inspect' : 'replay') : true,
+          event?.pickoff || engineVR.watching ? false : turn?.replay ? (freeCamera ? 'inspect' : 'replay') : true,
           turn?.input.pitchRate ?? 1,
           hitterLens,
           usingPad,
@@ -1003,6 +1027,7 @@ export default function HitterView({
         );
     };
     if (vr) {
+      engineVR.setReady(!locked);
       engineVR.loop(draw);
       return () => engineVR.loop(null);
     }
@@ -1012,7 +1037,7 @@ export default function HitterView({
       redraw.current = () => {};
     };
   }, [
-    vr, phase,
+    vr, phase, failure,
     turn,
     sound,
     game,
@@ -1115,14 +1140,14 @@ export default function HitterView({
         data-replay={inspecting}
         aria-label="Hitter view"
       >
-        <div className="flex flex-wrap items-center gap-2 p-2 text-xs">
+        {vrSupported && !session && <div className="flex flex-wrap items-center gap-2 p-2 text-xs">
           {(['right','left'] as const).map(hand => (
             <Button key={hand} disabled={locked || noGL || vr} onClick={() => {
               renderer.current?.vr.enter(hand, setVR).catch(error => setFailure(error.message));
             }}>Enter VR · {hand} hand</Button>
           ))}
-          <span>Face the pitcher · Trigger to pitch or skip · Stick click to recenter</span>
-        </div>
+          <span>B / Y for menu · Trigger to pitch or skip · Left stick to move</span>
+        </div>}
         <RailControls>
           {inspecting ? (
             <>
