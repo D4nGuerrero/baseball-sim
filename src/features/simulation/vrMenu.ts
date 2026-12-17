@@ -11,20 +11,31 @@ const stances = [
 ];
 export type VRMode = 'watch' | 'right' | 'left';
 
+import { hitterLenses, type HitterLens } from './hitting.ts';
 import { cameras, type Camera } from './cameraNames.ts';
 
 import { difficulties, type Difficulty } from './difficulty.ts';
 export type BatOptions = {
+  inspect?: () => void;
+  inspecting?: boolean;
+  inspectionLabel?: () => string;
   speed: number; difficulty: Difficulty;
   setSpeed: (speed: number) => void;
   setDifficulty: (level: Difficulty) => void;
 };
 const speeds = [.2,.3,.5,.75,1];
-type Page = 'Manager' | 'Pitch speed' | 'Difficulty' | 'Game menu' | 'VR controls' | 'Camera' | 'Follow player' | 'Bat settings' | 'Spectator';
+type Page = 'Batting views' | 'Graphics' | 'Stance' | 'Manager' | 'Pitch speed' | 'Difficulty' | 'Game menu' | 'VR controls' | 'Camera' | 'Follow player' | 'Bat settings' | 'Spectator';
 export type Player = {key:string; label:string};
 const fields = ['Right','Up','Forward','Pitch','Yaw','Roll'];
 const storage = 'underground.vrGrip';
 export function vrMenu(rig: T.Group, players: Player[]) {
+  const graphics = {Crowd:true, 'Stand details':true, Sidelines:true, 'Light towers':true, 'Detailed stadium':true, 'Idle fielders':true};
+  const features = Object.keys(graphics) as (keyof typeof graphics)[];
+  const graphicsKey = 'underground.vrGraphics';
+  try {
+    const saved = JSON.parse(localStorage.getItem(graphicsKey) ?? '{}');
+    for (const name of features) if (typeof saved[name] === 'boolean') graphics[name] = saved[name];
+  } catch {}
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 768;
   const c = canvas.getContext('2d')!;
@@ -39,6 +50,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
   rig.add(panel);
   let stance = 0, selected = 0, held = false, stick = false, key = '';
   let mode: VRMode = 'watch', seat = 0, auto = false, recenter = true;
+  let lens: HitterLens | undefined;
   let manager = 0, firstPerson = false;
   let page: Page = 'Game menu', view: Camera = 'Spectator', player = 0;
   const values = fields.map(() => 0);
@@ -59,7 +71,8 @@ export function vrMenu(rig: T.Group, players: Player[]) {
   function open(next: Page) { page = next; selected = 0; key = ''; }
   function close() { panel.visible = false; recenter = true; }
   return {
-    shift, rotation,
+    shift, rotation, graphics,
+    get lens() { return lens; },
     get view() { return view; },
     get manager() { return manager; },
     get firstPerson() { return firstPerson; },
@@ -75,6 +88,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
       auto = panel.visible = held = stick = false;
       recenter = true;
       view = 'Spectator';
+      lens = undefined;
       selected = stance = seat = 0;
     },
     centered() { const value = recenter; recenter = false; return value; },
@@ -92,17 +106,23 @@ export function vrMenu(rig: T.Group, players: Player[]) {
       }
       if (!panel.visible) return toggle;
       const watch = mode === 'watch';
-      const rows: string[] = page === 'Manager' ? ['Away dugout','Home dugout','Back']
+      const rows: string[] = page === 'Graphics' ? ['Performance preset','Full detail',...features.map(k=>k+'    '+(graphics[k]?'On':'Off')),'Back']
+        : page === 'Stance' ? [...stances.map(s=>s.name+' stance'),'Back']
+        : page === 'Manager' ? ['Away dugout','Home dugout','Back']
         : page === 'Pitch speed' ? [...speeds.map(n => n+'×'), 'Back']
         : page === 'Difficulty' ? [...difficulties,'Back']
-        : page === 'Camera' ? [...(watch ? cameras : stances.map(s=>s.name + ' stance')), 'Back']
+        : page === 'Camera' ? [...cameras, 'Batting views', 'Back']
+        : page === 'Batting views' ? [...hitterLenses, 'Back']
         : page === 'Spectator' ? [...seats.map(s=>s.name),'Back']
         : page === 'Follow player' ? [...players.map(p=>p.label),'Back']
         : page === 'Bat settings' ? [...fields.map((f,i)=>f+'    ‹  '+values[i]+(i<3?' cm':'°')+'  ›'),'Reset bat','Back']
         : page === 'VR controls' ? ['A / B / X / Y    Menu','Trigger    Pitch, skip or select','Stick click    Recenter','Left stick    Walk or fly','Right stick    Turn / rise in free camera','Grip    Fly faster','Swing the selected controller','Trigger to return']
+        : options?.inspecting ? ['Resume','Exit swing inspector','Graphics','VR controls','Exit VR']
         : ['Resume','VR controls', 'Auto-play    ' + (auto ? 'On' : 'Off'),
           ...(ready ? (watch ? ['Step up to bat · Right','Step up to bat · Left'] : ['Watch game']) : ['Change mode after pitch']),
-          'Camera    ›    '+(watch ? view : stances[stance].name), 'Bat settings',
+          'Camera    ›    '+(watch ? lens ?? view : 'All views'), 'Bat settings',
+          'Graphics', 'Swing inspector',
+          ...(!watch ? ['Stance    ›    '+stances[stance].name] : []),
           ...(watch && ['Umpire','Catcher','Follow player'].includes(view) ? ['First person    '+(firstPerson?'On':'Off')] : []),
           ...(!watch && ready && options ? ['Pitch speed    ›    '+options.speed+'×','Difficulty    ›    '+options.difficulty] : []),'Exit VR'];
       const axis = (i:number) => pads.map(p=>p.axes[i]).find(n=>Math.abs(n)>.6) ?? 0;
@@ -117,7 +137,21 @@ export function vrMenu(rig: T.Group, players: Player[]) {
       stick = !!(x || y);
       if (fire && !toggle) {
         const row = rows[selected];
-        if (page === 'VR controls' || row === 'Back') open(page === 'Manager' || page === 'Follow player' || page === 'Spectator' ? 'Camera' : 'Game menu');
+        if (page === 'VR controls' || row === 'Back') open(page === 'Batting views' || page === 'Manager' || page === 'Follow player' || page === 'Spectator' ? 'Camera' : 'Game menu');
+        else if (page === 'Graphics') {
+          if (selected < 2) for (const name of features) graphics[name] = selected === 1;
+          else {
+            const name = features[selected-2];
+            graphics[name] = !graphics[name];
+          }
+          try { localStorage.setItem(graphicsKey, JSON.stringify(graphics)); } catch {}
+        }
+        else if (row === 'Graphics') open('Graphics');
+        else if (row === 'Swing inspector' || row === 'Exit swing inspector') {
+          if (options?.inspect) { auto = false; panel.visible = false; options.inspect(); recenter = true; }
+        }
+        else if (page === 'Stance') { stance = selected; close(); }
+        else if (row.startsWith('Stance')) open('Stance');
         else if (page === 'Pitch speed') { options?.setSpeed(speeds[selected]); open('Game menu'); }
         else if (page === 'Difficulty') { options?.setDifficulty(difficulties[selected]); open('Game menu'); }
         else if (row.startsWith('Pitch speed')) open('Pitch speed');
@@ -125,20 +159,23 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         else if (page === 'Bat settings') {
           if (row === 'Reset bat') { values.fill(0); calibrate(true); }
         } else if (page === 'Camera') {
-          if (!watch) { stance = selected; close(); }
+          if (row === 'Batting views') open(row);
           else if (row === 'Manager' || row === 'Follow player' || row === 'Spectator') open(row);
-          else { view = cameras[selected]; close(); }
+          else { lens = undefined; mode = 'watch'; view = cameras[selected]; close(); }
+        } else if (page === 'Batting views') {
+          mode = 'watch'; lens = hitterLenses[selected]; view = 'Behind plate'; close();
         } else if (page === 'Manager') {
-          manager = selected; view = page; close();
+          lens = undefined; mode = 'watch'; manager = selected; view = page; close();
         } else if (row.startsWith('First person')) {
           firstPerson = !firstPerson; close();
         } else if (page === 'Follow player' || page === 'Spectator') {
-          view = page;
+          lens = undefined; mode = 'watch'; view = page;
           if (page === 'Follow player') player = selected;
           else seat = selected;
           close();
         } else if (row === 'VR controls' || row === 'Bat settings') open(row);
-        else if (row.startsWith('Camera')) open('Camera');
+        else if (row.startsWith('Camera') && (ready || watch) && !options?.inspecting) open('Camera');
+        else if (row.startsWith('Camera')) return true;
         else if (row === 'Exit VR') void session.end();
         else if (row !== 'Change mode after pitch') {
           if (selected === 2) auto = !auto;
@@ -156,7 +193,13 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         key = next;
         c.fillStyle = '#081727'; c.fillRect(0,0,768,768);
         c.fillStyle = '#7ceac5'; c.font = 'bold 40px sans-serif';
-        c.fillText(page,48,68);
+        c.fillText(page === 'Game menu' && options?.inspecting ? 'Swing inspector' : page,48,68);
+        if (page === 'Game menu' && options?.inspecting) {
+          c.font = '28px sans-serif';
+          c.fillText(options.inspectionLabel?.() ?? '',48,532,680);
+          c.fillText('Right stick ← →   Scrub time',48,588);
+          c.fillText('Left stick   Move     Right stick ↑ ↓   Height',48,644);
+        }
         c.font = '25px sans-serif';
         c.fillText((selected+1)+' / '+rows.length+'     '+fps+' FPS',510,65);
         const start = Math.max(0,Math.min(selected-4,rows.length-8));
@@ -167,7 +210,13 @@ export function vrMenu(rig: T.Group, players: Player[]) {
           c.fillText(line,62,138+i*74,650);
         });
         c.font = '25px sans-serif';
-        c.fillText(page === 'Bat settings' ? '↑ ↓ Choose     ← → Adjust     B Close & save' : '↑ ↓ Move      Trigger Select      B Close',48,732);
+        const hint = rows[selected] === 'Swing inspector' && !options?.inspect ? 'Available after a recorded swing'
+          : rows[selected] === 'Swing inspector' ? 'Right stick ← → time · Left stick move · Trigger exit'
+          : page === 'Camera' && !watch ? 'Select to watch · Step up to bat to return'
+          : rows[selected].startsWith('Camera') && (!ready && !watch || options?.inspecting) ? 'Finish the pitch or inspection first'
+          : page === 'Graphics' ? 'Trigger toggles · B closes and saves'
+          : page === 'Bat settings' ? '↑ ↓ Choose     ← → Adjust     B Close & save' : '↑ ↓ Move      Trigger Select      B Close';
+        c.fillText(hint,48,732);
         map.needsUpdate = true;
       }
       return true;

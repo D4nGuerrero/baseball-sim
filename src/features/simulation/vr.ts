@@ -90,6 +90,8 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   };
   let stickDown = false;
   let ready = true;
+  let scrub = 0, resetView = false;
+  const cap = new T.Vector3();
   let options: BatOptions | undefined;
   const origin = new T.Vector3();
   const offset = new T.Vector3();
@@ -100,7 +102,21 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   return {
     camera,
     get active() { return active; },
-    get watching() { return active && menu?.mode === 'watch'; },
+    get graphics() { return active ? menu?.graphics : undefined; },
+    get inspecting() { return active && !!options?.inspecting; },
+    get scrub() { return scrub; },
+    review(swing: BatInput['swing'], time: number) {
+      bat.visible = !!swing && time >= -.04 && time <= .04;
+      if (!swing || !bat.visible) return;
+      const frames = swing.frames;
+      const index = T.MathUtils.clamp((time + .04) / .08, 0, 1) * (frames.length - 1);
+      const i = Math.floor(index), a = frames[i], b = frames[i+1] ?? a;
+      bat.position.fromArray(a[0]).lerp(delta.fromArray(b[0]), index-i);
+      cap.fromArray(a[1]).lerp(delta.fromArray(b[1]), index-i);
+      bat.quaternion.setFromUnitVectors(up, cap.sub(bat.position).normalize());
+    },
+    get watching() { return active && !options?.inspecting && menu?.mode === 'watch'; },
+    get lens() { return menu?.lens; },
     get view() { return menu?.view ?? 'Spectator'; },
     get manager() { return menu?.manager ?? 0; },
     get firstPerson() { return !!menu?.firstPerson; },
@@ -116,7 +132,11 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
       place();
     },
     get automatic() { return menu?.auto; },
-    setReady(value: boolean, settings?: BatOptions) { ready = value; options = settings; },
+    setReady(value: boolean, settings?: BatOptions) {
+      if (!!options?.inspecting !== !!settings?.inspecting) resetView = true;
+      ready = value;
+      options = settings;
+    },
     async enter(side: VRMode, change: (on: boolean) => void, existing?: XRSession) {
       menu ??= vrMenu(rig, players);
       menu.reset(side);
@@ -167,34 +187,37 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
         } else { since = count = 0; }
         const consumed = menu.update(pads, head, fire, ready, frame.session, fps, options);
         const hand = menu.mode;
-        const watching = hand === 'watch';
+        const inspecting = !!options?.inspecting;
+        const watching = inspecting || hand === 'watch';
         const click = pads.some(p => p.buttons[3]?.pressed);
         const sign = hand === 'left' ? 1 : -1;
         const seat = menu.seat;
-        if (menu.centered() || (click && !stickDown && !menu.open)) {
+        if (menu.centered() || resetView || (click && !stickDown && !menu.open)) {
+          resetView = false;
           const forward = new T.Vector3(0,0,-1).applyQuaternion(new T.Quaternion().copy(head.orientation));
           headYaw = Math.atan2(forward.x, -forward.z);
-          baseYaw = watching ? Math.atan2(seat.x, seat.z + 30) : 0;
+          baseYaw = watching && !inspecting ? Math.atan2(seat.x, seat.z + 30) : 0;
           rig.rotation.y = headYaw + baseYaw;
           anchor.copy(head.position);
-          if (!watching || menu.view === 'Spectator' || menu.view === 'Free camera') anchor.y = 0;
+          if (!inspecting && (!watching || menu.view === 'Spectator' || menu.view === 'Free camera')) anchor.y = 0;
           origin.copy(anchor).multiplyScalar(-rig.scale.x).applyQuaternion(rig.quaternion);
-          offset.copy(watching ? new T.Vector3(seat.x,seat.y,seat.z)
+          offset.copy(inspecting ? new T.Vector3(0,3.3,4) : watching ? new T.Vector3(seat.x,seat.y,seat.z)
               : new T.Vector3(sign * 2.35,0,menu.stance.z));
         }
         stickDown = click;
-        if (watching && menu.view === 'Free camera' && !consumed) {
+        if ((inspecting || watching && menu.view === 'Free camera') && !consumed) {
           const left = sources.find(s => s.handedness === 'left')?.gamepad;
           const right = sources.find(s => s.handedness === 'right')?.gamepad;
           const axis = (n = 0) => Math.abs(n) > .18 ? n : 0;
-          const turn = axis(right?.axes[2]);
+          scrub = inspecting ? axis(right?.axes[2]) * dt * 40 : 0;
+          const turn = inspecting ? 0 : axis(right?.axes[2]);
           if (Math.abs(turn) > .65 && !snap) {
             baseYaw -= Math.sign(turn) * Math.PI / 6;
             rig.rotation.y = headYaw + baseYaw;
             origin.copy(anchor).multiplyScalar(-rig.scale.x).applyQuaternion(rig.quaternion);
           }
           snap = Math.abs(turn) > .45;
-          const speed = pads.some(p=>p.buttons[1]?.pressed) ? 55 : 12;
+          const speed = inspecting ? 2 : pads.some(p=>p.buttons[1]?.pressed) ? 55 : 12;
           delta.set(axis(left?.axes[2]),0,axis(left?.axes[3]))
             .applyQuaternion(quat.copy(head.orientation)).applyQuaternion(rig.quaternion);
           delta.y = -axis(right?.axes[3]);

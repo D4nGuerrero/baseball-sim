@@ -272,6 +272,15 @@ export function createBroadcast(
   );
   scene.onBeforeRender = (_renderer, _scene, camera) => {
     centerSky(camera);
+    const settings = vr.graphics;
+    stadium?.setDetailed(!settings || settings['Detailed stadium']);
+    if (settings) for (const node of extras) {
+      const name = node.userData.vrFeature as keyof typeof settings;
+      if (node.visible && !settings[name]) {
+        hidden.push(node);
+        node.visible = false;
+      }
+    }
   };
   scene.fog = new T.Fog(night ? '#172649' : '#d2e2ed', night ? 180 : 380, night ? 710 : 1000);
   scene.add(
@@ -327,7 +336,17 @@ export function createBroadcast(
   ballpark(scene, m, venue, generic, fanClock, cheer, earlyFans);
   const people = world && worldView(scene, m, world);
   const squads = world?.clubs ?? clubs.map((team) => buildClub(team, team.uniformSeed));
+  const firstSideline = scene.children.length;
   const personnel = sidelines(scene, m, squads, venue, world);
+  const extras: T.Object3D[] = [];
+  for (const node of scene.children.slice(firstSideline)) node.userData.vrFeature = 'Sidelines';
+  scene.traverse(node => { if (node.userData.vrFeature) extras.push(node); });
+  // Limit visibility changes to the stereo render. Keep simulation and desktop state intact.
+  const hidden: T.Object3D[] = [];
+  scene.onAfterRender = () => {
+    for (const node of hidden) node.visible = true;
+    hidden.length = 0;
+  };
   let rosterKey = '';
   let assignments: ReturnType<typeof deployment>[] = [];
   let status:
@@ -442,6 +461,7 @@ export function createBroadcast(
   ) {
     if (vr.watching) {
       camera = vr.view;
+      if (vr.lens) { hitting = true; hitterLens = vr.lens; }
       orbit = { ...initialOrbit, azimuth: 0, elevation: 0, subject: vr.subject,
         maskView: vr.firstPerson, firstPerson: vr.firstPerson,
         seat: camera === 'Manager' ? managerEye(vr.manager) : vr.seat };
@@ -622,6 +642,8 @@ export function createBroadcast(
           (zone === 2 ? steal?.fielder : undefined) ??
           (play?.zone === zone ? action?.fielder : undefined) ??
           (zone === 3 ? action?.first : undefined);
+        if (!assigned && !p?.flight && !pick && !steal && vr.graphics?.['Idle fielders'] === false &&
+            vr.view !== 'Follow player') continue;
         if (!assigned && field?.players.some(player => player.zone === zone)) continue;
         const defender = assigned ?? defenderPose(zone, p?.flight ?? null, t, live);
         if (pick && check && zone === check.zone) {
@@ -1587,7 +1609,7 @@ export function createBroadcast(
       catcher.head.visible = position.distanceTo(catcher.head.position) > 1.05;
       if (position.distanceTo(umpire.head.position) < 1.05) umpire.g.visible = false;
       trail.forEach((s) => (s.visible = false));
-    } else if (box && !eyes && !catcherLens) {
+    } else if (box && hitterLens !== '1st person' && hitterLens !== 'Catcher') {
       // plateCamera is copied onto the lens, so view() never records it.
       const plate = plateCamera(hitterLens, batsLeft);
       lens.copy(plate);
@@ -1611,7 +1633,7 @@ export function createBroadcast(
       }
     }
     if (vr.active) {
-      if (!vr.watching) hitter.g.visible = bat.group.visible = false;
+      if (!vr.watching || vr.inspecting) hitter.g.visible = bat.group.visible = false;
       else vr.align(framed.eye, framed.aim);
       renderer.render(scene, vr.camera);
     } else renderer.render(scene, lens);

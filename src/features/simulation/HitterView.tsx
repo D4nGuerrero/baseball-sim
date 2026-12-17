@@ -834,7 +834,14 @@ export default function HitterView({
       if (turn && p) {
         const plate = arrival(p),
           impact = plate + (p.impact?.time ?? 0);
-        if (inspect) turn.time = impact + turn.inspection! / 1000;
+        if (inspect) {
+          if (vr) {
+            const contactMs = (p.impact?.time ?? 0) * 1000;
+            turn.inspection = clamp(turn.inspection! + engineVR.scrub, -40-contactMs, 40-contactMs);
+            engineVR.review(turn.input.swing, (turn.inspection + contactMs) / 1000);
+          }
+          turn.time = impact + turn.inspection! / 1000;
+        }
         else if (turn.replay) {
           const next =
             turn.time < release - 0.06 || turn.time > plate + 0.16
@@ -1036,7 +1043,18 @@ export default function HitterView({
         );
     };
     if (vr) {
-      engineVR.setReady(!locked, {speed, difficulty, setSpeed, setDifficulty: selectDifficulty});
+      engineVR.setReady(!locked, {
+        speed, difficulty, setSpeed, setDifficulty: selectDifficulty,
+        inspecting: inspect,
+        inspectionLabel: () => {
+          const hit = active?.pitch?.impact;
+          const ms = Math.round(turn?.inspection ?? 0);
+          return hit ? ms+' ms from impact · Bat '+Math.round(hit.bat_mph)+' mph · Exit '+Math.round(hit.ev)+' mph'
+            : ms+' ms from plate · '+(active?.pitch?.call ?? '');
+        },
+        inspect: inspect ? stop : !locked && latest?.pitch && inputs.at(-1)?.step === game.steps &&
+          inputs.at(-1)?.swing ? () => replay(true) : undefined,
+      });
       engineVR.loop(draw);
       return () => engineVR.loop(null);
     }

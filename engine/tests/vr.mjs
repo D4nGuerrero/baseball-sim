@@ -30,6 +30,16 @@ function select(index) {
 function eye() {return position.clone().applyMatrix4(vr.camera.parent.matrixWorld);}
 step();
 assert(vr.watching);
+choose(7);
+select(0);
+assert(Object.values(vr.graphics).every(v=>!v));
+select(2);
+assert(vr.graphics.Crowd && !vr.graphics.Sidelines);
+press(5);
+choose(7);
+select(1);
+assert(Object.values(vr.graphics).every(Boolean));
+press(5);
 choose(1);
 press(0);
 press(5);
@@ -89,6 +99,30 @@ for (const sign of [-1,1]) {
   choose(3);
   assert(vr.watching);
 }
+choose(3);
+choose(4);
+select(1);
+assert(vr.watching && vr.view === 'Free camera');
+let inspecting = false;
+vr.setReady(true, {inspect:()=>{ inspecting = true; }});
+choose(8);
+assert(inspecting);
+vr.setReady(false, {inspecting:true});
+step();
+assert(vr.inspecting);
+session.inputSources[1].gamepad = {buttons:[],axes:[0,0,-1,0]};
+step();
+assert(vr.scrub < 0);
+session.inputSources[1].gamepad.axes[2] = 1;
+step();
+assert(vr.scrub > 0);
+session.inputSources[1].gamepad.axes[2] = 0;
+assert(Math.abs(eye().z-4)<1e-6);
+const bat = vr.camera.parent.parent.children.find(node=>node.isMesh);
+vr.review({frames:[[[0,2,0],[2.47,2,0]],[[0,3,0],[2.47,3,0]]]},0);
+assert(bat.visible && bat.position.y === 2.5);
+vr.setReady(true);
+step();
 assert.equal(triggers,0);
 press(0);
 assert.equal(triggers,1);

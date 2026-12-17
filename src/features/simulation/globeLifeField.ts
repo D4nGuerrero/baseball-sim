@@ -40,6 +40,11 @@ export function loadGlobeLifeField(scene: T.Scene, generic: T.Group, redraw: () 
     },
   );
   return {
+    setDetailed(enabled: boolean) {
+      if (!stadium) return;
+      stadium.visible = enabled;
+      generic.visible = !enabled;
+    },
     dispose() {
       disposed = true;
       if (stadium) {

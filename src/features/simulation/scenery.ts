@@ -145,6 +145,7 @@ export function scenery(scene: T.Scene, horizon: Horizon, night: boolean, roof: 
         pole.position.set(x, board.position.y / 2, -2);
         tower.add(pole);
       }
+      tower.userData.vrFeature = 'Light towers';
       scene.add(tower);
     }
   }

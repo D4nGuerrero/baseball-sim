@@ -556,7 +556,8 @@ export function ballpark(
     }
     geo.computeVertexNormals();
     const material = new T.MeshBasicMaterial({ map, color, side: T.DoubleSide });
-    m.mesh(boxes, geo, material, v());
+    const stripMesh = m.mesh(boxes, geo, material, v());
+    if (map && map !== sign) stripMesh.userData.vrFeature = 'Crowd';
     return material;
   }
   strip(null, '#143e3d', (t, h) => plateSeat(t, 0).setY(h * 3.8));
@@ -604,6 +605,7 @@ export function ballpark(
         w,
         20,
       );
+      panel.userData.vrFeature = 'Crowd';
       panel.rotation.x = outward * 0.53;
       animateFans(
         panel.material as T.Material,
@@ -619,7 +621,7 @@ export function ballpark(
         length + 11 + level * 10,
         3.6,
         3.2,
-      );
+      ).userData.vrFeature = 'Stand details';
     }
   }
   const wall = perimeter(venue.park);
