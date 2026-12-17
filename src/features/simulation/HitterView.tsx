@@ -1,3 +1,4 @@
+import { pitchPoint } from './play3d';
 import { decideSwing } from './autoBat';
 import { BatTrace, type Sample } from './vr';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -551,7 +552,7 @@ export default function HitterView({
         next,
         input,
         stick: input.pad ? newSwing(speed) : undefined,
-        timing: timingWindow(
+        timing: vr ? null : timingWindow(
           next.events.at(-1)!.pitch!,
           batsLeft,
           southpaw,
@@ -860,15 +861,23 @@ export default function HitterView({
             const time = turn.time - plate + (advanced - turn.time) * speed / assistance(p.difficulty);
             trace.current.record(pose ? {...pose, time} : null, dt);
           }
-          if (turn.time >= end) {
+          const early = turn.time < end;
+          if (!early || trace.current.overlaps(
+            time => pitchPoint(p!, southpaw, 1 + time / flightTime(p!), motion), p.difficulty,
+          )) {
             const input = trace.current.resolve(turn.input, startPoint(southpaw, motion).toArray());
             if (input.swing) {
               turn.pending = true;
               turn.input = input;
               phaseSet('swing');
               simulate(input, next => {
-                turn.next = next;
                 turn.pending = false;
+                if (early && !next.events.at(-1)?.pitch?.impact) {
+                  turn.input = {...input, swing: undefined};
+                  phaseSet('pitch');
+                  return;
+                }
+                turn.next = next;
                 turn.time = plate + (next.events.at(-1)?.pitch?.impact?.time ?? contactLimit(p!));
               });
             }
@@ -1027,7 +1036,7 @@ export default function HitterView({
         );
     };
     if (vr) {
-      engineVR.setReady(!locked);
+      engineVR.setReady(!locked, {speed, difficulty, setSpeed, setDifficulty: selectDifficulty});
       engineVR.loop(draw);
       return () => engineVR.loop(null);
     }

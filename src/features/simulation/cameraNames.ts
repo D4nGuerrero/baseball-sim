@@ -1,0 +1,21 @@
+export const cameras = [
+  'Broadcast',
+  'Free camera',
+  'Whole field',
+  'Spectator',
+  'Manager',
+  'Follow player',
+  'Dugout',
+  'Bullpen',
+  'Center field',
+  'Behind plate',
+  'Umpire',
+  'Catcher',
+  'Pitcher',
+  'Pitcher side',
+  'Pitcher only',
+  'Baserunning',
+  'First base',
+  'Third base',
+] as const;
+export type Camera = (typeof cameras)[number];

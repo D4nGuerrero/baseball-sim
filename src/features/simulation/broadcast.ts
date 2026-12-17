@@ -1,3 +1,4 @@
+import { managerEye } from './stadiumMap';
 import { createVR } from './vr';
 import { perimeter } from './stadiumMap.ts';
 import { leadPose, pickoffFrame } from './pickoff';
@@ -58,27 +59,8 @@ import { loadGlobeLifeField } from './globeLifeField';
 import type { Difficulty } from './difficulty';
 import { baseballRadius, motionFor, motionTime, referenceView } from './pitching';
 
-export const cameras = [
-  'Broadcast',
-  'Free camera',
-  'Whole field',
-  'Spectator',
-  'Manager',
-  'Follow player',
-  'Dugout',
-  'Bullpen',
-  'Center field',
-  'Behind plate',
-  'Umpire',
-  'Catcher',
-  'Pitcher',
-  'Pitcher side',
-  'Pitcher only',
-  'Baserunning',
-  'First base',
-  'Third base',
-] as const;
-export type Camera = (typeof cameras)[number];
+import type { Camera } from './cameraNames';
+export { cameras, type Camera } from './cameraNames';
 export const initialOrbit = { azimuth: -65, elevation: 9, zoom: 1, followHand: false };
 export type Orbit = typeof initialOrbit & {
   pitcherName?: string;
@@ -279,7 +261,8 @@ export function createBroadcast(
   renderer.shadowMap.type = T.PCFShadowMap;
   const scene = new T.Scene();
   const lens = new T.PerspectiveCamera(30, 16 / 9, 0.3, 1100);
-  const vr = createVR(renderer, scene);
+  const vr = createVR(renderer, scene, world?.clubs.flatMap((club,i) =>
+    Array.from(club.members.values(), p => ({key: i + ':' + p.id, label: club.team.code + ' · ' + p.name}))));
   const night = !!venue.night;
   const centerSky = scenery(
     scene,
@@ -457,6 +440,12 @@ export function createBroadcast(
     committed?: Game,
     showFence = false,
   ) {
+    if (vr.watching) {
+      camera = vr.view;
+      orbit = { ...initialOrbit, azimuth: 0, elevation: 0, subject: vr.subject,
+        maskView: vr.firstPerson, firstPerson: vr.firstPerson,
+        seat: camera === 'Manager' ? managerEye(vr.manager) : vr.seat };
+    }
     if (showFence && !debugFence) {
       debugFence = collisionFence(venue);
       scene.add(debugFence);
@@ -737,7 +726,10 @@ export function createBroadcast(
         aim,
         21.6 / orbit.zoom,
       );
-      renderer.render(scene, lens);
+      if (vr.watching) {
+        vr.align(framed.eye, framed.aim);
+        renderer.render(scene, vr.camera);
+      } else renderer.render(scene, lens);
     }
     if (solo) return isolatedView();
     // Finish on the bag before the next set.
@@ -1620,6 +1612,7 @@ export function createBroadcast(
     }
     if (vr.active) {
       if (!vr.watching) hitter.g.visible = bat.group.visible = false;
+      else vr.align(framed.eye, framed.aim);
       renderer.render(scene, vr.camera);
     } else renderer.render(scene, lens);
   }

@@ -142,10 +142,18 @@ for (let seed = 1; seed <= 125; seed++) {
     for (const rate of [1, .3]) {
       for (const dy of [0, 2]) {
         const trace = new BatTrace();
+        let detected = false;
         for (let i = -4; i <= 4; i++) {
           const time = i / 72;
           trace.record({ time, grip: v(p.x - 2, p.z + dy, -65 * time), axis: v(1,0,0) }, 1 / (72 * rate));
+          if (trace.overlaps(t => pitchPoint(p, left, 1 + t / flightTime(p), motion))) {
+            detected = true;
+            const partial = trace.resolve({step:1, pitchRate:rate}, cmd.swing.release);
+            assert(go([partial]).events[0].pitch.impact);
+            break;
+          }
         }
+        assert.equal(detected, dy === 0);
         const vr = trace.resolve({step: 1, pitchRate: rate}, cmd.swing.release);
         const result = go([vr]);
         assert(!result.error, result.error);

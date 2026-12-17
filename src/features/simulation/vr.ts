@@ -1,7 +1,7 @@
 import { box } from './homePlate.ts';
-import { vrMenu, type VRMode } from './vrMenu.ts';
+import { vrMenu, type BatOptions, type Player, type VRMode } from './vrMenu.ts';
 import * as T from 'three';
-import { batProfile } from './batProfile.ts';
+import { batProfile, batRadius } from './batProfile.ts';
 import { assistance } from './difficulty.ts';
 import type { BatInput, Vec3 } from './types';
 
@@ -23,6 +23,22 @@ export class BatTrace {
         this.swung = true;
     }
     this.samples.push(sample);
+  }
+
+  // Only wake the worker early when the latest segment crosses the ball.
+  // Rust still verifies the sweep and owns the result.
+  overlaps(ballAt: (time:number) => T.Vector3, difficulty: BatInput['difficulty']) {
+    const a = this.samples.at(-2), b = this.samples.at(-1);
+    if (!a || !b || b.time < -.04 || this.samples[0].time > -.04) return false;
+    const axis = new T.Vector3(), grip = new T.Vector3();
+    for (let t = Math.max(a.time,-.04); t <= b.time; t += .0005) {
+      const u = (t-a.time)/(b.time-a.time);
+      axis.lerpVectors(a.axis,b.axis,u).normalize();
+      const diff = ballAt(t).sub(grip.lerpVectors(a.grip,b.grip,u));
+      const d = T.MathUtils.clamp(diff.dot(axis),0,2.47);
+      if (diff.addScaledVector(axis,-d).lengthSq() <= (.121 + batRadius(d,difficulty)) ** 2) return true;
+    }
+    return false;
   }
 
   resolve(input: BatInput, release: Vec3): BatInput {
@@ -50,7 +66,7 @@ export class BatTrace {
   }
 }
 
-export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
+export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Player[] = []) {
   const xr = renderer.xr;
   const rig = new T.Group();
   rig.scale.setScalar(1 / .3048);
@@ -62,9 +78,19 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
   bat.visible = false;
   scene.add(bat);
   let menu: ReturnType<typeof vrMenu> | undefined;
-  let previous = 0;
+  let previous = 0, fps = 0, count = 0, since = 0;
+  let headYaw = 0, baseYaw = 0, snap = false;
+  const anchor = new T.Vector3();
+  const delta = new T.Vector3();
+  const quat = new T.Quaternion();
+  const place = () => {
+    origin.copy(anchor).multiplyScalar(-rig.scale.x).applyQuaternion(rig.quaternion);
+    rig.position.copy(offset).add(origin);
+    rig.updateMatrixWorld();
+  };
   let stickDown = false;
   let ready = true;
+  let options: BatOptions | undefined;
   const origin = new T.Vector3();
   const offset = new T.Vector3();
   let active = false;
@@ -75,17 +101,31 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
     camera,
     get active() { return active; },
     get watching() { return active && menu?.mode === 'watch'; },
+    get view() { return menu?.view ?? 'Spectator'; },
+    get manager() { return menu?.manager ?? 0; },
+    get firstPerson() { return !!menu?.firstPerson; },
+    get subject() { return menu?.subject; },
+    get seat(): [number,number,number] {
+      const s = menu!.seat;
+      return [s.x, s.y + 5.5, s.z];
+    },
+    align(eye: T.Vector3, aim: T.Vector3) {
+      if (!menu || menu.open || menu.view === 'Free camera' || menu.view === 'Spectator') return;
+      offset.copy(eye);
+      rig.rotation.y = headYaw + Math.atan2(eye.x - aim.x, eye.z - aim.z);
+      place();
+    },
     get automatic() { return menu?.auto; },
-    setReady(value: boolean) { ready = value; },
+    setReady(value: boolean, settings?: BatOptions) { ready = value; options = settings; },
     async enter(side: VRMode, change: (on: boolean) => void, existing?: XRSession) {
-      menu ??= vrMenu(rig);
+      menu ??= vrMenu(rig, players);
       menu.reset(side);
       if (!navigator.xr) throw Error('Open over HTTPS in a WebXR headset browser.');
       const session = existing ?? await navigator.xr.requestSession('immersive-vr', {requiredFeatures:['local-floor']});
       if (closed) return session.end();
       xr.enabled = true;
       xr.setReferenceSpaceType('local-floor');
-      xr.setFramebufferScaleFactor(.75);
+      xr.setFramebufferScaleFactor(.68);
       session.addEventListener('end', () => {
         active = bat.visible = xr.enabled = false;
         menu?.reset('watch');
@@ -116,7 +156,16 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
         const dt = Math.min(.05, (now - previous) / 1000);
         previous = now;
         const pads = sources.flatMap(s => s.gamepad ? [s.gamepad] : []);
-        const consumed = menu.update(pads, head, fire, ready, frame.session);
+        if (!menu.open) {
+          if (!since) since = now;
+          count++;
+          if (now - since >= 1000) {
+            fps = Math.round(count * 1000 / (now - since));
+            since = now;
+            count = 0;
+          }
+        } else { since = count = 0; }
+        const consumed = menu.update(pads, head, fire, ready, frame.session, fps, options);
         const hand = menu.mode;
         const watching = hand === 'watch';
         const click = pads.some(p => p.buttons[3]?.pressed);
@@ -124,14 +173,34 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
         const seat = menu.seat;
         if (menu.centered() || (click && !stickDown && !menu.open)) {
           const forward = new T.Vector3(0,0,-1).applyQuaternion(new T.Quaternion().copy(head.orientation));
-          rig.rotation.y = Math.atan2(forward.x, -forward.z) +
-            (watching ? Math.atan2(seat.x, seat.z + 30) : 0);
-          origin.set(head.position.x,0,head.position.z).multiplyScalar(-rig.scale.x)
-            .applyQuaternion(rig.quaternion);
+          headYaw = Math.atan2(forward.x, -forward.z);
+          baseYaw = watching ? Math.atan2(seat.x, seat.z + 30) : 0;
+          rig.rotation.y = headYaw + baseYaw;
+          anchor.copy(head.position);
+          if (!watching || menu.view === 'Spectator' || menu.view === 'Free camera') anchor.y = 0;
+          origin.copy(anchor).multiplyScalar(-rig.scale.x).applyQuaternion(rig.quaternion);
           offset.copy(watching ? new T.Vector3(seat.x,seat.y,seat.z)
               : new T.Vector3(sign * 2.35,0,menu.stance.z));
         }
         stickDown = click;
+        if (watching && menu.view === 'Free camera' && !consumed) {
+          const left = sources.find(s => s.handedness === 'left')?.gamepad;
+          const right = sources.find(s => s.handedness === 'right')?.gamepad;
+          const axis = (n = 0) => Math.abs(n) > .18 ? n : 0;
+          const turn = axis(right?.axes[2]);
+          if (Math.abs(turn) > .65 && !snap) {
+            baseYaw -= Math.sign(turn) * Math.PI / 6;
+            rig.rotation.y = headYaw + baseYaw;
+            origin.copy(anchor).multiplyScalar(-rig.scale.x).applyQuaternion(rig.quaternion);
+          }
+          snap = Math.abs(turn) > .45;
+          const speed = pads.some(p=>p.buttons[1]?.pressed) ? 55 : 12;
+          delta.set(axis(left?.axes[2]),0,axis(left?.axes[3]))
+            .applyQuaternion(quat.copy(head.orientation)).applyQuaternion(rig.quaternion);
+          delta.y = -axis(right?.axes[3]);
+          offset.addScaledVector(delta, speed * dt);
+          offset.y = T.MathUtils.clamp(offset.y, -3, 300);
+        }
         if (!watching && !consumed) {
           const axes = sources.find(s => s.handedness === 'left')?.gamepad?.axes;
           const move = (n = 0) => Math.abs(n) > .18 ? n * dt * 3 : 0;
@@ -148,7 +217,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
           rig.position.z += T.MathUtils.clamp(eye.z, box.front, box.back) - eye.z;
         }
         rig.updateMatrixWorld();
-        if (consumed) {
+        if (consumed && (!menu.preview || watching)) {
           bat.visible = false;
           renderer.render(scene,camera);
           return;
@@ -160,9 +229,14 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene) {
         const gripSpace = sources.find(s => s.handedness === hand)?.gripSpace;
         const pose = gripSpace && frame.getPose(gripSpace,space);
         bat.visible = !!pose;
-        if (!pose) return callback(now,null,fire);
-        const grip = bat.position.copy(pose.transform.position).applyMatrix4(rig.matrixWorld);
-        const axis = up.clone().applyQuaternion(bat.quaternion.copy(pose.transform.orientation).premultiply(rig.quaternion));
+        if (!pose) {
+          if (consumed) return renderer.render(scene,camera);
+          return callback(now,null,fire);
+        }
+        const grip = bat.position.copy(menu.shift).applyQuaternion(quat.copy(pose.transform.orientation))
+          .add(pose.transform.position).applyMatrix4(rig.matrixWorld);
+        const axis = up.clone().applyQuaternion(bat.quaternion.copy(quat).multiply(menu.rotation).premultiply(rig.quaternion));
+        if (consumed) return renderer.render(scene,camera);
         callback(now, grip.length() < 9 ? {grip:grip.clone(),axis} : null, fire);
       }));
     },
