@@ -522,7 +522,10 @@ export default function HitterView({
       pitchRate: speed,
       family: family === '' ? undefined : Number(family),
       pad: usingPad,
-      ...(vr && { directional: false }),
+      ...(vr && {
+        directional: false,
+        vrZone: [renderer.current!.vr.userHeight, ...startPoint(southpaw,motion).toArray()] as BatInput['vrZone'],
+      }),
     };
     trace.current = new BatTrace();
     if (watching) {

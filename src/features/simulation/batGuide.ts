@@ -59,7 +59,7 @@ export function aimedPose(aim: Target, left: boolean, id?: number, phase = 0) {
   );
 }
 // Stop the demonstration when the barrel touches the stationary ball.
-export function teeContactPhase(height: number, left: boolean, id?: number) {
+export function teeContactPhase(height: number, left: boolean, id?: number, scale = 1) {
   const target = v(0,height,0);
   let low = -.04, high = 0;
   for (let i=0; i<12; i++) {
@@ -67,7 +67,7 @@ export function teeContactPhase(height: number, left: boolean, id?: number) {
     const { grip, axis } = aimedPose({x:0,y:height},left,id,phase);
     const delta = target.clone().sub(grip);
     const along = clamp(delta.dot(axis),0,bat.cap);
-    if (delta.addScaledVector(axis,-along).length() <= .121 + batRadius(along)) high = phase;
+    if (delta.addScaledVector(axis,-along).length() <= .121/scale + batRadius(along)) high = phase;
     else low = phase;
   }
   return high;

@@ -138,6 +138,16 @@ for (let seed = 1; seed <= 125; seed++) {
   const input = (offset = 0, dy = 0) =>
     swingInput(1, p, { x: p.x, y: p.z + dy, offset }, left, batsLeft, motion);
   const cmd = input();
+  if (swings < 12) {
+    const releasePoint = cmd.swing.release;
+    const point = pitchPoint(p,left,1-(8.5/12)/releasePoint[2],motion);
+    for (const height of [48,70,80]) {
+      const zonePitch = go([{step:1,vrZone:[height,...releasePoint]}]).events[0].pitch;
+      const dx = Math.max(0,Math.abs(point.x)-8.5/12);
+      const dy = Math.max(0,.27*height/12-point.y,point.y-.535*height/12);
+      assert.equal(zonePitch.call, Math.hypot(dx,dy)<=.121 ? 'Called strike' : 'Ball');
+    }
+  }
   if (!swings) {
     for (const rate of [1, .3]) {
       for (const dy of [0, 2]) {

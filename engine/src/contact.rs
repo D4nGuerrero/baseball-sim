@@ -34,6 +34,9 @@ impl Difficulty {
 #[derive(Deserialize)]
 pub struct Command {
     pub lab: Option<ContactPreview>,
+    // User height in inches, followed by the pitch release point in feet.
+    #[serde(rename = "vrZone")]
+    pub vr_zone: Option<[f64; 4]>,
     pub step: u32,
     #[serde(default)]
     pub probe: bool,
@@ -178,6 +181,10 @@ pub struct Sweep {
 impl Command {
     pub fn valid(&self) -> bool {
         self.step > 0
+            && self.vr_zone.is_none_or(|[height, x, y, z]| {
+                (36.0..=96.0).contains(&height) && x.abs() < 20. && y.abs() < 20.
+                    && (-80.0..=-30.0).contains(&z)
+            })
             && self.lab.as_ref().is_none_or(|hit| {
                 self.step == 1 && hit.side <= 1 && self.family == Some(0)
                     && (15.0..=122.0).contains(&hit.ev)
@@ -435,7 +442,19 @@ pub fn control(d: &mut Delivery, cmd: &Command, park: &Team, cfg: &Settings) {
     }
     d.difficulty = cmd.difficulty;
     d.pad = cmd.pad;
-    d.call = if d.x.abs() <= 0.85 && (1.5..=3.5).contains(&d.z) {
+    let strike = if let Some([inches, x, y, z]) = cmd.vr_zone {
+        // ABS measures the ball at the plane through the middle of home plate.
+        let half_plate = 8.5 / 12.;
+        let duration = 54.5 / (d.mph.max(40.) * 1.46667 * 0.95);
+        let point = incoming(d, [x, y, z], duration * half_plate / -z);
+        let height = inches / 12.;
+        let dx = (point[0].abs() - half_plate).max(0.);
+        let dy = point[1] - point[1].clamp(0.27 * height, 0.535 * height);
+        dx * dx + dy * dy <= BALL * BALL
+    } else {
+        d.x.abs() <= 0.85 && (1.5..=3.5).contains(&d.z)
+    };
+    d.call = if strike {
         "Called strike"
     } else {
         "Ball"

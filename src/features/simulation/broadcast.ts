@@ -1,3 +1,5 @@
+import { battingMotionFor } from './batting';
+import { plateWidth } from './homePlate';
 import { mimicRendering } from './vrMimic';
 import { aimedPose, teeContactPhase } from './batGuide';
 import { managerEye } from './stadiumMap';
@@ -59,7 +61,7 @@ import { ballRotation } from './ballSpin';
 import { baseball } from './baseball.ts';
 import { loadGlobeLifeField } from './globeLifeField';
 import type { Difficulty } from './difficulty';
-import { baseballRadius, motionFor, motionTime, referenceView } from './pitching';
+import { baseballRadius, startPoint, motionFor, motionTime, referenceView } from './pitching';
 
 import type { Camera } from './cameraNames';
 export { cameras, type Camera } from './cameraNames';
@@ -468,12 +470,13 @@ export function createBroadcast(
     showFence = false,
   ) {
     const demo = vr.practiceSwing;
+    const scale = demo ? demo.inches / (12 * battingMotionFor(batterId).height) : 1;
     if (demo) {
       batsLeft = demo.left;
-      const key = [batterId,batsLeft,demo.height].join();
+      const key = [batterId,batsLeft,demo.height,scale].join();
       if (key !== teeKey) {
         teeKey = key;
-        contactPhase = teeContactPhase(demo.height,batsLeft,batterId);
+        contactPhase = teeContactPhase(demo.height/scale,batsLeft,batterId,scale);
       }
     }
     if (vr.watching) {
@@ -532,6 +535,8 @@ export function createBroadcast(
     for (const [k, group] of actors)
       for (const player of Object.values(group)) player.g.visible = k === key;
     const { pitcher, hitter, catcher, umpire } = actors.get(key)!;
+    hitter.g.scale.setScalar(scale);
+    bat.group.scale.setScalar(scale);
     const batting = squads[side],
       defenseClub = squads[1 - side];
     const arm =
@@ -593,11 +598,15 @@ export function createBroadcast(
       if (reducedMotion.matches) cheer.value.set(0, -10, 0);
     } else cheer.value.set(0, -10, 0);
     const t = p ? time - arrival(p) : event ? time : -3;
-    if (vr.active) vr.contact(
-      p?.impact && (vr.inspecting || t >= p.impact.time) ? p.impact : undefined,
-      !!p && t >= Math.min(0, p.impact?.time ?? 0),
-      p ?? undefined,
-    );
+    if (vr.active) {
+      const fraction = plateWidth / 2 / -startPoint(left,motion).z;
+      const crossing = p && pitchPoint(p,left,1+fraction,motion);
+      vr.contact(
+        p?.impact && (vr.inspecting || t >= p.impact.time) ? p.impact : undefined,
+        !!p && t >= Math.min(fraction*flightTime(p), p.impact?.time ?? Infinity),
+        crossing ? {x:crossing.x,z:crossing.y} : undefined,
+      );
+    }
     marker.visible = false;
     const solo = camera === 'Pitcher only' && !world;
     const benchTime = sequence?.benchAge ?? (p?.flight?.homer ? t - 0.35 : -1);
@@ -849,7 +858,7 @@ export function createBroadcast(
         ? fanClock.value * 0.42
         : time;
     const batter = demo ? {
-      ...aimedPose({x:0,y:demo.height}, demo.left, batterId, demo.phase + contactPhase), running:0,
+      ...aimedPose({x:0,y:demo.height/scale}, demo.left, batterId, demo.phase + contactPhase), running:0,
     } : hitterMotion(
       p,
       time,
@@ -1658,10 +1667,11 @@ export function createBroadcast(
     }
     if (vr.active) {
       if (demo) {
+        bat.group.position.multiplyScalar(scale);
         mimicRender.pose(hitter.g,bat.group);
         hitter.shadow.visible = false;
         hitter.g.visible = bat.group.visible = true;
-        hitter.head.visible = hitter.head.position.distanceTo(vr.camera.getWorldPosition(v())) > .95;
+        hitter.head.visible = hitter.head.getWorldPosition(v()).distanceTo(vr.camera.getWorldPosition(v())) > .95;
       } else if (!vr.watching || vr.inspecting) hitter.g.visible = bat.group.visible = false;
       else vr.align(framed.eye, framed.aim);
       renderer.render(scene, vr.camera);

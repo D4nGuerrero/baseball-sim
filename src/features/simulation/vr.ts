@@ -83,6 +83,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   const glove = gloveProxy();
   scene.add(glove);
   function zone(crossed:boolean) {
+    practice?.setHeight(menu?.userHeight ?? 70);
     if (practice) practice.zone.visible = active && (menu?.zone === 'Always' ||
       menu?.zone === 'After contact or plate crossing' && crossed);
   }
@@ -117,8 +118,9 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
     rig,
     get active() { return active; },
     get mimic() { return active && mimic; },
+    get userHeight() { return menu?.userHeight ?? 70; },
     get practiceSwing() {
-      return active && mimic && menu ? {left:menu.mode === 'left',height:menu.height,phase:phase/1000} : null;
+      return active && mimic && menu ? {left:menu.mode === 'left',height:menu.height,inches:menu.playerHeight,phase:phase/1000} : null;
     },
     contact(hit?: import('./types').Impact, crossed = false, pitch?: {x:number;z:number}) {
       if (!practicing) {
@@ -270,7 +272,15 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
             heldSince = now;
             scrub = direction;
           } else scrub = now - heldSince > 220 ? direction * dt * 40 : 0;
-          if (mimic) phase = fire ? -400 : T.MathUtils.clamp(phase + scrub*5,-400,0);
+          if (mimic) {
+            if (fire || direction) menu.pause();
+            if (fire) phase = -400;
+            else if (menu.playing) {
+              if (phase >= 780) phase = -400;
+              phase = Math.min(780,phase + dt*1000);
+              if (phase >= 780) menu.pause();
+            } else phase = T.MathUtils.clamp(phase + scrub*5,-400,780);
+          }
         }
         if ((inspecting || watching && menu.view === 'Free camera') && !consumed) {
           const left = sources.find(s => s.handedness === 'left')?.gamepad;
@@ -322,7 +332,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           lastPoseTime = now;
           if (practicing) {
             practice?.step(menu!.height,mimic ? null : pose,elapsed,fire,menu!.dev);
-            zone(mimic ? phase === 0 : !!practice?.struck);
+            zone(mimic ? phase >= 0 : !!practice?.struck);
           }
           callback!(now,pose,fire && !practicing);
         }

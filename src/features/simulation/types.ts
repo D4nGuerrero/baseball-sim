@@ -67,6 +67,7 @@ export interface Aim {
   rate?: number;
 }
 export interface BatInput {
+  vrZone?: [number,number,number,number];
   lab?: {
     side: number; ev: number; angle: number; spray: number;
     rpm?: number; altitude: number; height: number;

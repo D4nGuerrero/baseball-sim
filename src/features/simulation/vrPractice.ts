@@ -86,6 +86,17 @@ export function createPractice(scene: T.Scene) {
   scene.add(tee,guides);
   const zone = new T.Group();
   zone.name = 'VR strike zone';
+  zone.position.z = plateWidth/2;
+  const frame = new T.Group();
+  zone.add(frame);
+  let bottom = 0, top = 0;
+  function setHeight(inches:number) {
+    bottom = .27*inches/12;
+    top = .535*inches/12;
+    frame.scale.y = (top-bottom)/2;
+    frame.position.y = (top+bottom)/2 - 2.5*frame.scale.y;
+  }
+  setHeight(70);
   zone.visible = false;
   scene.add(zone);
   const outline = new T.MeshBasicMaterial({color:0xeaffab,transparent:true,opacity:.76,depthWrite:false});
@@ -94,7 +105,7 @@ export function createPractice(scene: T.Scene) {
     side.position.set(sign*plateWidth/2,2.5,0);
     const edge = new T.Mesh(new T.BoxGeometry(plateWidth,.017,.017),outline);
     edge.position.set(0,2.5+sign,0);
-    zone.add(side,edge);
+    frame.add(side,edge);
   }
   const ring = new T.Mesh(new T.RingGeometry(.094,radius,40),
     new T.MeshBasicMaterial({side:T.DoubleSide,toneMapped:false,depthTest:false,depthWrite:false,transparent:true}));
@@ -160,13 +171,15 @@ export function createPractice(scene: T.Scene) {
   }
   return {
     show,
-    zone,
+    zone, setHeight,
     location(pitch?: {x:number; z:number}) {
       ring.visible = !!pitch;
       if (!pitch) return;
       ring.position.set(pitch.x,pitch.z,0);
       // Match the engine's called-strike test, including the edges.
-      const strike = Math.abs(pitch.x) <= .85 && pitch.z >= 1.5 && pitch.z <= 3.5;
+      const dx = Math.max(0,Math.abs(pitch.x)-plateWidth/2);
+      const dy = pitch.z - T.MathUtils.clamp(pitch.z,bottom,top);
+      const strike = dx*dx + dy*dy <= radius*radius;
       ring.material.color.setHex(strike ? 0x38ff86 : 0xff4747);
     },
     get struck() { return !!hit; },
