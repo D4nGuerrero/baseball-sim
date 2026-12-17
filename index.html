@@ -110,8 +110,14 @@
 
       // Preserve the handoff from Android's native standalone splash.
       if (matchMedia('(display-mode: standalone)').matches && /Android/.test(navigator.userAgent)) {
-        var inset = Math.max(0, Math.min(48, screen.height - innerHeight));
-        splash.style.setProperty('--status-offset', inset / 2 + 'px');
+        // The native icon is centered on the full display. The viewport
+        // excludes both bars, so only half their difference shifts its center.
+        var bars = Math.max(0, screen.height - innerHeight);
+        // Android can report zero safe-area insets when bars sit outside
+        // the viewport. Estimate the gesture strip from the launch recording.
+        var bottom = Math.min(bars / 2, 14);
+        splash.style.setProperty('--status-offset', (bars / 2 - bottom) + 'px');
+        ball.style.setProperty('--size', 'min(190px, 68vmin)');
       }
 
       function stopWaiting() {
