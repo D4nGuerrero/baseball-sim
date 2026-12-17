@@ -87,6 +87,10 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
     if (practice) practice.zone.visible = active && (menu?.zone === 'Always' ||
       menu?.zone === 'After contact or plate crossing' && crossed);
   }
+  const placement = new T.Matrix4();
+  const displacement = new T.Vector3();
+  const stanceCenter = new T.Vector3();
+  let yaw = 0;
   let lastPoseTime = 0;
   let menu: ReturnType<typeof vrMenu> | undefined;
   let previous = 0, fps = 0, count = 0, since = 0;
@@ -117,6 +121,8 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
     get passthrough() { return active && passthrough; },
     rig,
     get active() { return active; },
+    placement,
+    get practiceObjects() { return practice ? [practice.tee,practice.zone] : []; },
     get mimic() { return active && mimic; },
     get userHeight() { return menu?.userHeight ?? 70; },
     get practiceSwing() {
@@ -241,6 +247,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
         if (mimic !== menu.mimic) {
           mimic = menu.mimic;
           phase = -400;
+          resetView = true;
           practice?.disable();
         }
         glove.visible = false;
@@ -253,6 +260,9 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
         const seat = menu.seat;
         if (menu.centered() || resetView || (click && !stickDown && !menu.open)) {
           resetView = false;
+          yaw = 0;
+          displacement.set(0,0,0);
+          placement.identity();
           const forward = new T.Vector3(0,0,-1).applyQuaternion(new T.Quaternion().copy(head.orientation));
           headYaw = Math.atan2(forward.x, -forward.z);
           baseYaw = watching && !inspecting ? Math.atan2(seat.x, seat.z + 30) : 0;
@@ -302,7 +312,24 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           offset.addScaledVector(delta, speed * dt);
           offset.y = T.MathUtils.clamp(offset.y, -3, 300);
         }
-        if (!watching && !consumed) {
+        if (mimic && !consumed) {
+          const left = sources.find(s => s.handedness === 'left')?.gamepad?.axes;
+          const right = sources.find(s => s.handedness === 'right')?.gamepad?.axes;
+          const axis = (n = 0) => Math.abs(n) > .18 ? n : 0;
+          yaw += axis(right?.[2]) * dt * Math.PI / 2;
+          // Use horizontal headset heading for placement. Never rotate the viewer.
+          const forward = delta.set(0,0,-1).applyQuaternion(quat.copy(head.orientation))
+            .applyQuaternion(rig.quaternion);
+          const heading = Math.atan2(-forward.x,-forward.z);
+          delta.set(axis(left?.[2]),0,axis(left?.[3])).applyAxisAngle(up,heading);
+          displacement.addScaledVector(delta,dt*3);
+          // Pivot through the stance, keeping the bat, ball and tee together.
+          stanceCenter.set(sign*2.85,0,1.115).multiplyScalar(menu.playerHeight/76);
+          placement.makeRotationY(yaw);
+          delta.copy(stanceCenter).applyMatrix4(placement);
+          placement.setPosition(delta.negate().add(stanceCenter).add(displacement));
+        }
+        if (!watching && !mimic && !consumed) {
           const axes = sources.find(s => s.handedness === 'left')?.gamepad?.axes;
           const move = (n = 0) => Math.abs(n) > .18 ? n * dt * 3 : 0;
           offset.x += move(axes?.[2]);
@@ -311,7 +338,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           offset.z = T.MathUtils.clamp(offset.z, box.front, box.back);
         }
         rig.position.copy(offset).add(origin);
-        if (!watching && !passthrough) {
+        if (!watching && !mimic && !passthrough) {
           const eye = new T.Vector3().copy(head.position).multiplyScalar(rig.scale.x)
             .applyQuaternion(rig.quaternion).add(rig.position);
           rig.position.x += sign * T.MathUtils.clamp(sign * eye.x, box.inside, box.inside + box.width) - eye.x;

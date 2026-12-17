@@ -171,7 +171,7 @@ export function createPractice(scene: T.Scene) {
   }
   return {
     show,
-    zone, setHeight,
+    tee, zone, setHeight,
     location(pitch?: {x:number; z:number}) {
       ring.visible = !!pitch;
       if (!pitch) return;

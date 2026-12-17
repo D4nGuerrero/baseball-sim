@@ -277,7 +277,7 @@ export function createBroadcast(
     venue.venue === 'Globe Life Field',
   );
   scene.onBeforeRender = (_renderer, _scene, camera) => {
-    if (vr.mimic || vr.passthrough) mimicRender.before(vr.passthrough);
+    if (vr.mimic || vr.passthrough) mimicRender.before(vr.passthrough,vr.placement,vr.practiceObjects);
     if (vr.passthrough) return;
     centerSky(camera);
     const settings = vr.graphics;
@@ -1671,7 +1671,7 @@ export function createBroadcast(
         mimicRender.pose(hitter.g,bat.group);
         hitter.shadow.visible = false;
         hitter.g.visible = bat.group.visible = true;
-        hitter.head.visible = hitter.head.getWorldPosition(v()).distanceTo(vr.camera.getWorldPosition(v())) > .95;
+        hitter.head.visible = hitter.head.getWorldPosition(v()).applyMatrix4(vr.placement).distanceTo(vr.camera.getWorldPosition(v())) > .95;
       } else if (!vr.watching || vr.inspecting) hitter.g.visible = bat.group.visible = false;
       else vr.align(framed.eye, framed.aim);
       renderer.render(scene, vr.camera);

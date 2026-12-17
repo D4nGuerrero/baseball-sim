@@ -6,6 +6,14 @@ export function mimicRendering(scene: T.Scene, rig: T.Group) {
   const copies = new Map<T.Material,T.Material>();
   const originals = new Map<T.Mesh,T.Material | T.Material[]>();
   const hidden: T.Object3D[] = [];
+  const moved: T.Group[] = [];
+  function move(node:T.Group, transform:T.Matrix4) {
+    node.updateMatrix();
+    node.matrixAutoUpdate = false;
+    node.matrix.premultiply(transform);
+    node.updateMatrixWorld(true);
+    moved.push(node);
+  }
   let player: T.Group | undefined;
   let bat: T.Group | undefined;
   let background: T.Scene['background'];
@@ -26,7 +34,12 @@ export function mimicRendering(scene: T.Scene, rig: T.Group) {
       player = body;
       bat = model;
     },
-    before(passthrough: boolean) {
+    before(passthrough: boolean, transform?: T.Matrix4, practice: T.Group[] = []) {
+      if (transform && player && bat) {
+        move(player,transform);
+        move(bat,transform);
+        if (!passthrough) for (const node of practice) move(node,transform);
+      }
       if (passthrough) {
         isolated = true;
         background = scene.background;
@@ -44,6 +57,11 @@ export function mimicRendering(scene: T.Scene, rig: T.Group) {
       });
     },
     after() {
+      for (const node of moved) {
+        node.matrixAutoUpdate = true;
+        node.updateMatrixWorld(true);
+      }
+      moved.length = 0;
       for (const [mesh,material] of originals) mesh.material = material;
       originals.clear();
       if (isolated) {

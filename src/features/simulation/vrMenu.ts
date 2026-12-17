@@ -295,6 +295,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
           : rows[selected] === locationRow ? 'Zone on · Green = strike · Red = ball'
           : rows[selected] === debugRow ? 'Cyan = bat angle     Orange = ball direction'
           : rows[selected].startsWith('Tee height') ? '← → Adjust height by one inch'
+          : mimic && rows[selected] === 'Resume' ? 'Left stick moves · Right turns · Click to reset'
           : rows[selected] === mimicRow || mimic && page === 'Game menu' ? 'A forward · B back · Trigger reset · X / Y menu'
           : page === 'Batting tee' || tee && page === 'Game menu' ? 'Swing to hit · Trigger sets a fresh ball'
           : rows[selected] === 'Swing inspector' && !options?.inspect ? 'Available after a recorded swing'
