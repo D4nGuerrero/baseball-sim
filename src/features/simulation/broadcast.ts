@@ -1,3 +1,4 @@
+import { mimicRendering } from './vrMimic';
 import { aimedPose, teeContactPhase } from './batGuide';
 import { managerEye } from './stadiumMap';
 import { createVR } from './vr';
@@ -265,6 +266,7 @@ export function createBroadcast(
   const lens = new T.PerspectiveCamera(30, 16 / 9, 0.3, 1100);
   const vr = createVR(renderer, scene, world?.clubs.flatMap((club,i) =>
     Array.from(club.members.values(), p => ({key: i + ':' + p.id, label: club.team.code + ' · ' + p.name}))));
+  const mimicRender = mimicRendering(scene,vr.rig);
   const night = !!venue.night;
   const centerSky = scenery(
     scene,
@@ -273,6 +275,8 @@ export function createBroadcast(
     venue.venue === 'Globe Life Field',
   );
   scene.onBeforeRender = (_renderer, _scene, camera) => {
+    if (vr.mimic || vr.passthrough) mimicRender.before(vr.passthrough);
+    if (vr.passthrough) return;
     centerSky(camera);
     const settings = vr.graphics;
     stadium?.setDetailed(!settings || settings['Detailed stadium']);
@@ -346,6 +350,7 @@ export function createBroadcast(
   // Limit visibility changes to the stereo render. Keep simulation and desktop state intact.
   const hidden: T.Object3D[] = [];
   scene.onAfterRender = () => {
+    mimicRender.after();
     for (const node of hidden) node.visible = true;
     hidden.length = 0;
   };
@@ -591,6 +596,7 @@ export function createBroadcast(
     if (vr.active) vr.contact(
       p?.impact && (vr.inspecting || t >= p.impact.time) ? p.impact : undefined,
       !!p && t >= Math.min(0, p.impact?.time ?? 0),
+      p ?? undefined,
     );
     marker.visible = false;
     const solo = camera === 'Pitcher only' && !world;
@@ -1652,6 +1658,8 @@ export function createBroadcast(
     }
     if (vr.active) {
       if (demo) {
+        mimicRender.pose(hitter.g,bat.group);
+        hitter.shadow.visible = false;
         hitter.g.visible = bat.group.visible = true;
         hitter.head.visible = hitter.head.position.distanceTo(vr.camera.getWorldPosition(v())) > .95;
       } else if (!vr.watching || vr.inspecting) hitter.g.visible = bat.group.visible = false;
@@ -1678,6 +1686,7 @@ export function createBroadcast(
     roster: () => status,
     dispose: () => {
       vr.dispose();
+      mimicRender.dispose();
       closed = true;
       window.clearInterval(idleTimer);
       observer.disconnect();

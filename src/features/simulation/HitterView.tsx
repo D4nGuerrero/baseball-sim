@@ -1,3 +1,4 @@
+import { useVRSupport } from './useVRSupport';
 import { pitchPoint } from './play3d';
 import { decideSwing } from './autoBat';
 import { BatTrace, type Sample } from './vr';
@@ -324,6 +325,7 @@ export default function HitterView({
     setDifficulty(level);
     remember(difficultyKey, level);
   }
+  const arSupported = useVRSupport('immersive-ar');
   const [vr, setVR] = useState(false);
   const trace = useRef(new BatTrace());
   const pad = useGamepad(() => {
@@ -1177,6 +1179,9 @@ export default function HitterView({
               renderer.current?.vr.enter(hand, setVR).catch(error => setFailure(error.message));
             }}>Enter VR · {hand} hand</Button>
           ))}
+          {arSupported && <Button disabled={locked || noGL || vr} onClick={() => {
+            renderer.current?.vr.enter('right', setVR, undefined, true).catch(error => setFailure(error.message));
+          }}>Mimic passthrough · X / Y menu</Button>}
           <span>B / Y for menu · Trigger to pitch or skip · Left stick to move</span>
         </div>}
         <RailControls>

@@ -54,7 +54,8 @@ export function vrMenu(rig: T.Group, players: Player[]) {
   let mode: VRMode = 'watch', seat = 0, auto = false, recenter = true;
   let lens: HitterLens | undefined;
   let beforeTee: VRMode = 'watch';
-  let mimic = false;
+  let mimic = false, passthrough = false, location = false;
+  try { location = localStorage.getItem('underground.vrLocation') === 'true'; } catch {}
   let zone: typeof zones[number] = 'Off';
   try { zone = zones.find(z => z === localStorage.getItem('underground.vrZone')) ?? 'Off'; } catch {}
   let tee = false, dev = false, height = 2.5;
@@ -79,6 +80,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
   function close() { panel.visible = false; recenter = true; }
   return {
     shift, rotation, graphics,
+    get location() { return location; },
     get zone() { return zone; },
     get mimic() { return tee && mimic; },
     get tee() { return tee; },
@@ -95,9 +97,10 @@ export function vrMenu(rig: T.Group, players: Player[]) {
     get auto() { return auto; },
     get open() { return panel.visible; },
     get preview() { return panel.visible && page === 'Bat settings'; },
-    reset(value: VRMode) {
+    reset(value: VRMode, ar = false) {
       mode = value;
-      mimic = tee = dev = false;
+      passthrough = mimic = tee = ar;
+      dev = false;
       auto = panel.visible = held = stick = false;
       recenter = true;
       view = 'Spectator';
@@ -120,9 +123,10 @@ export function vrMenu(rig: T.Group, players: Player[]) {
       if (!panel.visible) return toggle;
       const watch = mode === 'watch';
       const debugRow = 'Dev mode    '+(dev?'On':'Off');
+      const locationRow = 'Ball location    '+(location?'On':'Off');
       const zoneRow = 'Strike zone    ›    '+zone;
       const mimicRow = 'Mimic swing    '+(mimic?'On':'Off');
-      const rows: string[] = page === 'Strike zone' ? [...zones,'Back']
+      const rows: string[] = page === 'Strike zone' ? [...zones,locationRow,'Back']
         : page === 'Batting tee' ? ['Practice · Right','Practice · Left','Back']
         : page === 'Graphics' ? ['Performance preset','Full detail',...features.map(k=>k+'    '+(graphics[k]?'On':'Off')),'Back']
         : page === 'Stance' ? [...stances.map(s=>s.name+' stance'),'Back']
@@ -136,6 +140,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         : page === 'Bat settings' ? [...fields.map((f,i)=>f+'    ‹  '+values[i]+(i<3?' cm':'°')+'  ›'),'Reset bat','Back']
         : page === 'VR controls' ? [options?.inspecting ? 'X / Y    Menu · A forward · B back' : 'A / B / X / Y    Menu',options?.inspecting ? 'Trigger    Exit inspector or select' : 'Trigger    Pitch, skip or select','Stick click    Recenter','Left stick    Walk or fly',options?.inspecting ? 'Right stick    Orbit / height' : 'Right stick    Turn / rise in free camera','Grip    Fly faster','Swing the selected controller','Trigger to return']
         : options?.inspecting ? ['Resume','Exit swing inspector','Graphics','VR controls',debugRow,zoneRow,'Exit VR']
+        : passthrough ? ['Resume','Tee height    ‹  '+Math.round(height*12)+' in  ›','Switch hands','Exit passthrough']
         : tee ? ['Resume','Tee height    ‹  '+Math.round(height*12)+' in  ›',debugRow,'Bat settings','Graphics','Switch hands','Exit tee practice',mimicRow,zoneRow,'Exit VR']
         : ['Resume','VR controls', 'Auto-play    ' + (auto ? 'On' : 'Off'),
           ...(ready ? (watch ? ['Step up to bat · Right','Step up to bat · Left'] : ['Watch game']) : ['Change mode after pitch']),
@@ -160,6 +165,10 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         const row = rows[selected];
         if (page === 'VR controls' || row === 'Back') open(page === 'Batting views' || page === 'Manager' || page === 'Follow player' || page === 'Spectator' ? 'Camera' : 'Game menu');
         else if (row === zoneRow) open('Strike zone');
+        else if (row === locationRow) {
+          location = !location;
+          try { localStorage.setItem('underground.vrLocation',String(location)); } catch {}
+        }
         else if (page === 'Strike zone') {
           zone = zones[selected];
           try { localStorage.setItem('underground.vrZone',zone); } catch {}
@@ -216,7 +225,7 @@ export function vrMenu(rig: T.Group, players: Player[]) {
         } else if (row === 'VR controls' || row === 'Bat settings') open(row);
         else if (row.startsWith('Camera') && (ready || watch) && !options?.inspecting) open('Camera');
         else if (row.startsWith('Camera')) return true;
-        else if (row === 'Exit VR') void session.end();
+        else if (row === 'Exit VR' || row === 'Exit passthrough') void session.end();
         else if (row !== 'Change mode after pitch') {
           if (selected === 2) auto = !auto;
           if (selected >= 3) {
@@ -250,7 +259,8 @@ export function vrMenu(rig: T.Group, players: Player[]) {
           c.fillText(line,62,138+i*74,650);
         });
         c.font = '25px sans-serif';
-        const hint = rows[selected] === debugRow ? 'Cyan = bat angle     Orange = ball direction'
+        const hint = rows[selected] === locationRow ? 'Zone on · Green = strike · Red = ball'
+          : rows[selected] === debugRow ? 'Cyan = bat angle     Orange = ball direction'
           : rows[selected].startsWith('Tee height') ? '← → Adjust height by one inch'
           : rows[selected] === mimicRow || mimic && page === 'Game menu' ? 'A forward · B back · Trigger reset · X / Y menu'
           : page === 'Batting tee' || tee && page === 'Game menu' ? 'Swing to hit · Trigger sets a fresh ball'

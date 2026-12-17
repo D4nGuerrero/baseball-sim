@@ -106,19 +106,26 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
   let options: BatOptions | undefined;
   const origin = new T.Vector3();
   const offset = new T.Vector3();
-  let active = false;
+  let active = false, passthrough = false;
+  let lastPitch: {x:number;z:number} | undefined;
   let closed = false;
   let pressed = false;
   const up = new T.Vector3(0,1,0);
   return {
     camera,
+    get passthrough() { return active && passthrough; },
+    rig,
     get active() { return active; },
     get mimic() { return active && mimic; },
     get practiceSwing() {
       return active && mimic && menu ? {left:menu.mode === 'left',height:menu.height,phase:phase/1000} : null;
     },
-    contact(hit?: import('./types').Impact, crossed = false) {
-      if (!practicing) zone(crossed);
+    contact(hit?: import('./types').Impact, crossed = false, pitch?: {x:number;z:number}) {
+      if (!practicing) {
+        if (pitch) lastPitch = crossed ? pitch : undefined;
+        zone(crossed || !!lastPitch);
+        practice?.location(menu?.location && menu.zone !== 'Off' ? lastPitch : undefined);
+      }
       if (!practicing) practice?.show(active && menu?.dev ? hit : undefined);
     },
     get graphics() { return active ? menu?.graphics : undefined; },
@@ -161,13 +168,19 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
       ready = value;
       options = settings;
     },
-    async enter(side: VRMode, change: (on: boolean) => void, existing?: XRSession) {
+    async enter(side: VRMode, change: (on: boolean) => void, existing?: XRSession, ar = false) {
       practice ??= createPractice(scene);
       menu ??= vrMenu(rig, players);
-      menu.reset(side);
+      menu.reset(side,ar);
       if (!navigator.xr) throw Error('Open over HTTPS in a WebXR headset browser.');
-      const session = existing ?? await navigator.xr.requestSession('immersive-vr', {requiredFeatures:['local-floor']});
+      const session = existing ?? await navigator.xr.requestSession(ar ? 'immersive-ar' : 'immersive-vr', {requiredFeatures:['local-floor']});
       if (closed) return session.end();
+      if (ar && session.environmentBlendMode !== 'alpha-blend') {
+        await session.end();
+        throw Error('This headset browser does not provide camera passthrough.');
+      }
+      passthrough = ar;
+      lastPitch = undefined;
       xr.enabled = true;
       xr.setReferenceSpaceType('local-floor');
       xr.setFramebufferScaleFactor(.68);
@@ -221,6 +234,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
         if (menu.tee !== practicing) {
           practice?.disable();
           practicing = menu.tee;
+          lastPitch = undefined;
         }
         if (mimic !== menu.mimic) {
           mimic = menu.mimic;
@@ -287,7 +301,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
           offset.z = T.MathUtils.clamp(offset.z, box.front, box.back);
         }
         rig.position.copy(offset).add(origin);
-        if (!watching) {
+        if (!watching && !passthrough) {
           const eye = new T.Vector3().copy(head.position).multiplyScalar(rig.scale.x)
             .applyQuaternion(rig.quaternion).add(rig.position);
           rig.position.x += sign * T.MathUtils.clamp(sign * eye.x, box.inside, box.inside + box.width) - eye.x;
@@ -316,7 +330,7 @@ export function createVR(renderer: T.WebGLRenderer, scene: T.Scene, players: Pla
         const pose = gripSpace && frame.getPose(gripSpace,space);
         bat.visible = !!pose && !mimic;
         if (mimic && pose) {
-          glove.visible = true;
+          glove.visible = !passthrough;
           glove.scale.x = hand === 'left' ? -1 : 1;
           glove.position.copy(pose.transform.position).applyMatrix4(rig.matrixWorld);
           glove.quaternion.copy(pose.transform.orientation).premultiply(rig.quaternion);

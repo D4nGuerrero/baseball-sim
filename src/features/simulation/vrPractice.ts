@@ -60,6 +60,10 @@ export function gloveProxy() {
   const hand = new T.Group();
   const white = new T.MeshLambertMaterial({color:0xf1f5ff});
   const blue = new T.MeshLambertMaterial({color:0x2563b5});
+  // Draw the tracked glove over the translucent demonstrator.
+  white.transparent = blue.transparent = true;
+  white.depthTest = blue.depthTest = false;
+  hand.renderOrder = 9500;
   const sphere = new T.SphereGeometry(1,10,7);
   function part(x:number,y:number,z:number,w:number,h:number,d:number, material = white) {
     const mesh = new T.Mesh(sphere,material);
@@ -92,6 +96,12 @@ export function createPractice(scene: T.Scene) {
     edge.position.set(0,2.5+sign,0);
     zone.add(side,edge);
   }
+  const ring = new T.Mesh(new T.RingGeometry(.094,radius,40),
+    new T.MeshBasicMaterial({side:T.DoubleSide,toneMapped:false,depthTest:false,depthWrite:false,transparent:true}));
+  ring.name = 'Pitch location';
+  ring.renderOrder = 9001;
+  ring.visible = false;
+  zone.add(ring);
   const rubber = new T.MeshLambertMaterial({color:0x272b33});
   const base = new T.Mesh(new T.CylinderGeometry(.42,.5,.08,16),rubber);
   base.position.y = .04;
@@ -151,10 +161,18 @@ export function createPractice(scene: T.Scene) {
   return {
     show,
     zone,
+    location(pitch?: {x:number; z:number}) {
+      ring.visible = !!pitch;
+      if (!pitch) return;
+      ring.position.set(pitch.x,pitch.z,0);
+      // Match the engine's called-strike test, including the edges.
+      const strike = Math.abs(pitch.x) <= .85 && pitch.z >= 1.5 && pitch.z <= 3.5;
+      ring.material.color.setHex(strike ? 0x38ff86 : 0xff4747);
+    },
     get struck() { return !!hit; },
     pause() { previous = null; },
     disable() {
-      tee.visible = guides.visible = zone.visible = false;
+      tee.visible = guides.visible = zone.visible = ring.visible = false;
       previous = null;
       hit = undefined;
     },
